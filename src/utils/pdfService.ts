@@ -1,7 +1,55 @@
 import * as pdfjsLib from 'pdfjs-dist';
 import { formatTitleFromFilename } from './certificateLogic';
+import { extractOfflineCertificateDraft } from './offlineSupport';
 
-pdfjsLib.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.mjs';
+const PDF_WORKER_URL = '/pdf.worker.min.mjs';
+const PDF_WORKER_CACHE_NAME = 'si-sertif-pdf-worker-v1';
+
+pdfjsLib.GlobalWorkerOptions.workerSrc = PDF_WORKER_URL;
+
+let cachedWorkerBlobUrl: string | null = null;
+let workerWarmPromise: Promise<void> | null = null;
+
+export async function warmOfflinePdfWorker(): Promise<void> {
+  if (typeof window === 'undefined' || !('caches' in window)) return;
+  if (cachedWorkerBlobUrl) {
+    pdfjsLib.GlobalWorkerOptions.workerSrc = cachedWorkerBlobUrl;
+    return;
+  }
+  if (workerWarmPromise) return workerWarmPromise;
+
+  workerWarmPromise = (async () => {
+    try {
+      const cache = await caches.open(PDF_WORKER_CACHE_NAME);
+      let cachedResponse = await cache.match(PDF_WORKER_URL);
+
+      if (
+        !cachedResponse &&
+        (typeof navigator === 'undefined' || navigator.onLine !== false)
+      ) {
+        const res = await fetch(PDF_WORKER_URL, { cache: 'force-cache' });
+        if (res.ok) {
+          await cache.put(PDF_WORKER_URL, res.clone());
+          cachedResponse = res;
+        }
+      }
+
+      if (cachedResponse) {
+        const buf = await cachedResponse.arrayBuffer();
+        cachedWorkerBlobUrl = URL.createObjectURL(
+          new Blob([buf], { type: 'application/javascript' })
+        );
+        pdfjsLib.GlobalWorkerOptions.workerSrc = cachedWorkerBlobUrl;
+      }
+    } catch {
+      // Keep default '/pdf.worker.min.mjs' fallback if CacheStorage is unavailable
+    } finally {
+      workerWarmPromise = null;
+    }
+  })();
+
+  return workerWarmPromise;
+}
 
 export interface PdfExtractionResult {
   extractedText: string;
@@ -23,6 +71,8 @@ export interface LoadedPdfHandle {
 }
 
 export async function loadPdfDocument(blob: Blob): Promise<LoadedPdfHandle> {
+  await warmOfflinePdfWorker();
+
   if (
     typeof URL !== 'undefined' &&
     typeof URL.createObjectURL === 'function' &&
@@ -137,8 +187,26 @@ export async function analyzeCertificatePdf(
 ): Promise<AiCertificateAnalysis> {
   const fallbackTitle = formatTitleFromFilename(fileName);
 
+  let lastExtractedText = '';
+
   try {
     const extracted = await extractPdfContentForAi(blob);
+    lastExtractedText = extracted.extractedText;
+
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      const offlineDraft = extractOfflineCertificateDraft(
+        extracted.extractedText,
+        fileName
+      );
+      return {
+        namaSertifikat: offlineDraft.namaSertifikat,
+        deskripsi: offlineDraft.deskripsi,
+        isFallback: true,
+        message: offlineDraft.usedPdfText
+          ? 'Anda sedang menggunakan fitur offline. Nama dan ringkasan diisi otomatis secara lokal dari teks PDF (silakan periksa sebelum menyimpan).'
+          : 'Anda sedang menggunakan fitur offline. Nama sertifikat diisi dari nama file — silakan lengkapi deskripsi secara manual.',
+      };
+    }
 
     if (!extracted.extractedText && !extracted.imageBase64) {
       return {
@@ -237,12 +305,21 @@ export async function analyzeCertificatePdf(
       isFallback: false,
     };
   } catch {
+    const isOfflineNow =
+      typeof navigator !== 'undefined' && navigator.onLine === false;
+    const offlineDraft = extractOfflineCertificateDraft(
+      lastExtractedText,
+      fileName
+    );
     return {
-      namaSertifikat: fallbackTitle,
-      deskripsi: '',
+      namaSertifikat: offlineDraft.namaSertifikat,
+      deskripsi: offlineDraft.deskripsi,
       isFallback: true,
-      message:
-        'Pengisian otomatis gagal (periksa koneksi). Nama sertifikat diisi dari nama file.',
+      message: isOfflineNow
+        ? offlineDraft.usedPdfText
+          ? 'Anda sedang menggunakan fitur offline. Nama dan ringkasan diisi otomatis secara lokal dari teks PDF.'
+          : 'Anda sedang menggunakan fitur offline. Nama sertifikat diisi dari nama file.'
+        : 'Pengisian otomatis gagal (periksa koneksi). Nama sertifikat diisi dari nama file.',
     };
   }
 }

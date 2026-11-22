@@ -18,6 +18,7 @@ import {
   validatePdfFile,
   type FormValidationErrors,
 } from '../utils/certificateLogic';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { analyzeCertificatePdf } from '../utils/pdfService';
 import { DeviceStorageCard } from './DeviceStorageCard';
 import { PdfPreviewer } from './PdfPreviewer';
@@ -37,6 +38,7 @@ export const AddCertificateView: React.FC<AddCertificateViewProps> = ({
   onSuccessNavigate,
 }) => {
   const { showToast } = useFeedback();
+  const isOnline = useOnlineStatus();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const aiAbortRef = useRef<AbortController | null>(null);
 
@@ -200,8 +202,10 @@ export const AddCertificateView: React.FC<AddCertificateViewProps> = ({
           Tambah Sertifikat Baru
         </h1>
         <p className="mt-1 text-sm text-slate-600">
-          Unggah dokumen sertifikat berformat PDF (maksimal 1 GB). Nama dan
-          deskripsi akan dianalisis otomatis, lalu lengkapi jenis dan tanggalnya.
+          Unggah dokumen sertifikat berformat PDF (maksimal 1 GB).{' '}
+          {isOnline
+            ? 'Nama dan deskripsi akan dianalisis otomatis, lalu lengkapi jenis dan tanggalnya.'
+            : 'Anda sedang menggunakan fitur offline — PDF tetap bisa diunggah, dipratinjau, dan disimpan secara lokal.'}
         </p>
       </div>
 

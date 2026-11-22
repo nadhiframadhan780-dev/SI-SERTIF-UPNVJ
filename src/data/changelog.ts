@@ -5,11 +5,12 @@ export const APP_VERSION = '1.5.0';
 export const APP_RELEASES: ReleaseNote[] = [
   {
     version: '1.5.0',
-    dateLabel: '19 November 2026',
-    title: 'Dukungan PDF 1 GB, Monitor Storage & Konfirmasi Update Manual',
+    dateLabel: '21 November 2026',
+    title: 'Dukungan PDF 1 GB, Monitor Storage, Mode Offline & Konfirmasi Update',
     summary:
-      'Menaikkan batas PDF hingga 1 GB dengan arsip .upnvjdats v2 streaming, menambahkan pemantau sisa storage perangkat beserta saran GB aman, serta memastikan pembaruan baru hanya diterapkan setelah Anda meninjau perubahan dan menekan tombol Implementasikan.',
+      'Menaikkan batas PDF hingga 1 GB dengan arsip .upnvjdats v2 streaming, menambahkan mode offline penuh saat sinyal hilang/kuota habis beserta notifikasi status, pemantau sisa storage perangkat, serta tinjauan pembaruan sebelum diterapkan.',
     highlights: [
+      'Mode Offline Penuh saat kuota habis atau sinyal hilang: muncul notifikasi "Anda sedang menggunakan fitur offline" dan seluruh arsip PDF, pratinjau, tambah/edit (termasuk pembacaan teks PDF lokal), Syarat Skripsi, serta Backup .upnvjdats tetap aktif.',
       'Pratinjau perubahan sebelum update: pengguna dapat melihat daftar fitur dan commit terbaru terlebih dahulu lalu memilih Implementasikan Pembaruan Sekarang secara manual (tidak langsung terpasang otomatis).',
       'Tanggal pada penjelasan pembaruan terbaru kini selalu mengikuti waktu pembaruan terakhir berjalan secara dinamis.',
       'Kapasitas unggah dokumen sertifikat PDF ditingkatkan hingga 1 GB dengan pemuatan streaming hemat memori serta arsip .upnvjdats v2 tanpa batas string.',

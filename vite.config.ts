@@ -124,6 +124,9 @@ export default defineConfig(() => {
           'favicon.png',
           'logo.png',
           'apple-touch-icon.png',
+          'pwa-192x192.png',
+          'pwa-512x512.png',
+          'pwa-maskable-512x512.png',
           'pdf.worker.min.mjs',
         ],
         manifest: {
@@ -163,6 +166,8 @@ export default defineConfig(() => {
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,mjs,woff,woff2}'],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+          cleanupOutdatedCaches: true,
+          navigateFallback: 'index.html',
           navigateFallbackDenylist: [/^\/api\//, /^\/version\.json/],
           runtimeCaching: [
             {

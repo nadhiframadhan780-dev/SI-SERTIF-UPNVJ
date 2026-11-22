@@ -8,6 +8,9 @@ import {
   ClipboardList,
   GraduationCap,
 } from 'lucide-react';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import { OFFLINE_NOTICE_TITLE } from '../utils/offlineSupport';
+import { useFeedback } from './ToastProvider';
 
 type PortalKey =
   | 'leads'
@@ -78,7 +81,18 @@ const QUICK_LINKS: Array<{
 ];
 
 export const QuickLinksView: React.FC = () => {
+  const isOnline = useOnlineStatus();
+  const { showToast } = useFeedback();
+
   const openPortal = (key: PortalKey) => {
+    if (!isOnline) {
+      showToast(
+        'warning',
+        OFFLINE_NOTICE_TITLE,
+        'Portal kampus eksternal memerlukan koneksi internet atau kuota aktif.'
+      );
+      return;
+    }
     const targetUrl = PORTAL_URLS[key];
     window.open(targetUrl, '_blank', 'noopener,noreferrer');
   };
@@ -95,13 +109,25 @@ export const QuickLinksView: React.FC = () => {
         </p>
       </div>
 
+      {!isOnline && (
+        <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-700">
+          Tautan portal eksternal membutuhkan jaringan internet. Arsip sertifikat
+          lokal, Syarat Skripsi, dan Backup <code className="font-mono">.upnvjdats</code> tetap
+          dapat digunakan tanpa kuota maupun sinyal.
+        </div>
+      )}
+
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {QUICK_LINKS.map(({ key, label, Icon, accentBg, accentText }) => (
           <button
             key={key}
             type="button"
             onClick={() => openPortal(key)}
-            className="group flex items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-6 text-left shadow-xs transition-all hover:-translate-y-0.5 hover:border-teal-300 hover:shadow-md focus-visible:outline-2 focus-visible:outline-teal-600"
+            className={`group flex items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-6 text-left shadow-xs transition-all focus-visible:outline-2 focus-visible:outline-teal-600 ${
+              isOnline
+                ? 'hover:-translate-y-0.5 hover:border-teal-300 hover:shadow-md'
+                : 'opacity-75 hover:border-amber-300'
+            }`}
           >
             <div className="flex items-center gap-4 min-w-0">
               <div

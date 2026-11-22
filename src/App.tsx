@@ -1,5 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Menu, PlusCircle, RefreshCw, Sparkles } from 'lucide-react';
+import { useOnlineStatus } from './hooks/useOnlineStatus';
+import {
+  OFFLINE_NOTICE_DESCRIPTION,
+  OFFLINE_NOTICE_TITLE,
+} from './utils/offlineSupport';
 import type {
   CertificateFormValues,
   CertificateRecord,
@@ -16,7 +21,7 @@ import {
   getAllCertificates,
   saveCertificate,
 } from './utils/db';
-import { createSamplePdfBlob } from './utils/pdfService';
+import { createSamplePdfBlob, warmOfflinePdfWorker } from './utils/pdfService';
 import { FeedbackProvider, useFeedback } from './components/ToastProvider';
 import { LogoMark, Sidebar } from './components/Sidebar';
 import { DashboardView } from './components/DashboardView';
@@ -121,6 +126,8 @@ const SAMPLE_ITEMS: Array<{
 
 function MainAppContent() {
   const { showToast, confirm } = useFeedback();
+  const isOnline = useOnlineStatus();
+  const prevOnlineRef = useRef<boolean | null>(null);
 
   const [activePage, setActivePage] = useState<NavPage>('beranda');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -151,6 +158,17 @@ function MainAppContent() {
 
   const checkForUpdates = useCallback(
     async (manual = false): Promise<boolean> => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        if (manual) {
+          showToast(
+            'warning',
+            OFFLINE_NOTICE_TITLE,
+            'Pemeriksaan pembaruan membutuhkan koneksi internet. Aplikasi tetap berjalan lancar secara offline.'
+          );
+        }
+        return false;
+      }
+
       setCheckingUpdate(true);
       try {
         const response = await fetch(`/version.json?t=${Date.now()}`, {
@@ -224,6 +242,31 @@ function MainAppContent() {
   }, [showToast]);
 
   useEffect(() => {
+    const previous = prevOnlineRef.current;
+    prevOnlineRef.current = isOnline;
+
+    if (previous === null) {
+      if (!isOnline) {
+        showToast('warning', OFFLINE_NOTICE_TITLE, OFFLINE_NOTICE_DESCRIPTION);
+      }
+      return;
+    }
+
+    if (previous !== isOnline) {
+      if (!isOnline) {
+        showToast('warning', OFFLINE_NOTICE_TITLE, OFFLINE_NOTICE_DESCRIPTION);
+      } else {
+        showToast(
+          'success',
+          'Koneksi Internet Tersambung Kembali',
+          'Perangkat kembali online. Fitur analisis AI dan Telusuri Cepat siap digunakan.'
+        );
+        void checkForUpdates(false);
+      }
+    }
+  }, [isOnline, showToast, checkForUpdates]);
+
+  useEffect(() => {
     void checkForUpdates(false);
     const intervalId = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
@@ -294,6 +337,7 @@ function MainAppContent() {
 
   useEffect(() => {
     void refreshCertificates();
+    void warmOfflinePdfWorker();
   }, [refreshCertificates]);
 
   const skripsiProgress = useMemo(
@@ -560,6 +604,7 @@ function MainAppContent() {
 
         {/* Main Content Viewport */}
         <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 lg:px-8">
+          <OfflineIndicator />
           {loadingDb ? (
             <div className="space-y-4">
               <div className="h-32 animate-pulse rounded-2xl bg-slate-200/70" />
@@ -663,8 +708,6 @@ function MainAppContent() {
         onCheckNow={() => checkForUpdates(true)}
         onClearJustUpdated={() => setJustUpdated(null)}
       />
-
-      <OfflineIndicator />
     </div>
   );
 }

@@ -2,6 +2,10 @@ import React, { useState } from 'react';
 import { Download, Smartphone, WifiOff, X } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import {
+  OFFLINE_NOTICE_DESCRIPTION,
+  OFFLINE_NOTICE_TITLE,
+} from '../utils/offlineSupport';
 
 export const PWAInstallButton: React.FC<{ compact?: boolean }> = ({
   compact = false,
@@ -98,12 +102,22 @@ export const OfflineIndicator: React.FC = () => {
   if (isOnline) return null;
 
   return (
-    <div
+    <section
       role="status"
-      className="fixed bottom-4 left-4 z-[60] flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-medium text-amber-900 shadow-md"
+      aria-live="polite"
+      className="mb-6 flex items-start gap-3.5 rounded-2xl border border-amber-300 bg-amber-50/95 px-4 py-3.5 text-amber-950 shadow-xs"
     >
-      <WifiOff className="h-4 w-4 text-amber-700" aria-hidden="true" />
-      <span>Mode Offline — Data lokal IndexedDB tetap tersedia</span>
-    </div>
+      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-800">
+        <WifiOff className="h-4.5 w-4.5" aria-hidden="true" />
+      </div>
+      <div className="min-w-0 flex-1">
+        <p className="text-sm font-bold text-amber-950">
+          {OFFLINE_NOTICE_TITLE}
+        </p>
+        <p className="mt-0.5 text-xs leading-relaxed text-amber-900">
+          {OFFLINE_NOTICE_DESCRIPTION}
+        </p>
+      </div>
+    </section>
   );
 };
