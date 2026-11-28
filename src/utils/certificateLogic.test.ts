@@ -8,8 +8,12 @@ import {
   formatFileSize,
   formatIndonesianDate,
   formatTitleFromFilename,
+  getCertificateAttachments,
+  getCertificateTotalSize,
   MAX_PDF_SIZE_BYTES,
+  summarizeAttachmentFormats,
   validateBackupPayload,
+  validateCertificateFile,
   validateCertificateForm,
   validatePdfFile,
 } from './certificateLogic';
@@ -85,12 +89,120 @@ test('validatePdfFile enforces PDF extension, MIME, non-empty, and 1GB limit', (
   );
 });
 
+test('validateCertificateFile accepts PDF and PNG files up to 1GB and rejects unsupported formats', () => {
+  assert.equal(
+    validateCertificateFile({
+      name: 'sertif.pdf',
+      type: 'application/pdf',
+      size: 2048,
+    }).valid,
+    true
+  );
+  assert.equal(
+    validateCertificateFile({
+      name: 'sertif.png',
+      type: 'image/png',
+      size: 4096,
+    }).valid,
+    true
+  );
+  assert.equal(
+    validateCertificateFile({
+      name: 'foto-sertif.PNG',
+      type: '',
+      size: 4096,
+    }).valid,
+    true
+  );
+  assert.equal(
+    validateCertificateFile({
+      name: 'foto.jpg',
+      type: 'image/jpeg',
+      size: 5000,
+    }).valid,
+    false
+  );
+  assert.equal(
+    validateCertificateFile({
+      name: 'palsu.png',
+      type: 'image/jpeg',
+      size: 5000,
+    }).valid,
+    false
+  );
+  assert.equal(
+    validateCertificateFile({
+      name: 'kosong.png',
+      type: 'image/png',
+      size: 0,
+    }).valid,
+    false
+  );
+  assert.equal(
+    validateCertificateFile({
+      name: 'kebesaran.png',
+      type: 'image/png',
+      size: MAX_PDF_SIZE_BYTES + 1,
+    }).valid,
+    false
+  );
+});
+
 test('formatTitleFromFilename formats file name cleanly', () => {
   assert.equal(
     formatTitleFromFilename('sertifikat_seminar-nasional_UPNVJ.pdf'),
     'Sertifikat Seminar Nasional UPNVJ'
   );
+  assert.equal(
+    formatTitleFromFilename('piagam_akuntansi_UPNVJ.png'),
+    'Piagam Akuntansi UPNVJ'
+  );
   assert.equal(formatTitleFromFilename('.pdf'), 'Sertifikat Mahasiswa');
+  assert.equal(formatTitleFromFilename('.png'), 'Sertifikat Mahasiswa');
+});
+
+test('multi-attachment helpers normalize legacy records, summarize formats, and sum sizes', () => {
+  const legacy = makeCert({ fileName: 'seminar.pdf', fileSize: 1200 });
+  const legacyAtts = getCertificateAttachments(legacy);
+  assert.equal(legacyAtts.length, 1);
+  assert.equal(summarizeAttachmentFormats(legacyAtts), 'PDF');
+  assert.equal(getCertificateTotalSize(legacy), 1200);
+
+  const multi = makeCert({
+    fileName: 'seminar.pdf',
+    fileSize: 3000,
+  });
+  multi.attachments = [
+    {
+      id: 'a1',
+      fileName: 'seminar.pdf',
+      fileSize: 1000,
+      mimeType: 'application/pdf',
+      blob: new Blob(['pdf'], { type: 'application/pdf' }),
+    },
+    {
+      id: 'a2',
+      fileName: 'seminar-halaman2.png',
+      fileSize: 2000,
+      mimeType: 'image/png',
+      blob: new Blob(['png'], { type: 'image/png' }),
+    },
+  ];
+  assert.equal(getCertificateAttachments(multi).length, 2);
+  assert.equal(getCertificateTotalSize(multi), 3000);
+  assert.equal(
+    summarizeAttachmentFormats(getCertificateAttachments(multi)),
+    'PDF, PNG'
+  );
+
+  const searchResult = filterAndSortCertificates([multi], {
+    search: 'halaman2.png',
+    jenis: 'ALL',
+    tahun: 'ALL',
+    skripsi: 'all',
+    sort: 'date-desc',
+  });
+  assert.equal(searchResult.length, 1);
 });
 
 test('validateCertificateForm catches missing and invalid fields', () => {

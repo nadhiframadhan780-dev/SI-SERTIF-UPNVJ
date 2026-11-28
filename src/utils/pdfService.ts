@@ -1,5 +1,5 @@
 import * as pdfjsLib from 'pdfjs-dist';
-import { formatTitleFromFilename } from './certificateLogic';
+import { formatTitleFromFilename, isPngAttachment } from './certificateLogic';
 import { extractOfflineCertificateDraft } from './offlineSupport';
 
 const PDF_WORKER_URL = '/pdf.worker.min.mjs';
@@ -180,35 +180,106 @@ export async function extractPdfContentForAi(
   }
 }
 
-export async function analyzeCertificatePdf(
+async function encodeImageBlobForAi(
+  blob: Blob
+): Promise<{ imageBase64: string; mimeType: string }> {
+  const objectUrl = URL.createObjectURL(blob);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const image = new Image();
+      image.onload = () => resolve(image);
+      image.onerror = () => reject(new Error('Gagal membaca gambar PNG.'));
+      image.src = objectUrl;
+    });
+
+    const maxDimension =
+      Math.max(img.naturalWidth || 1, img.naturalHeight || 1) || 1;
+    const scale = maxDimension > 1280 ? 1280 / maxDimension : 1;
+    const width = Math.max(1, Math.floor((img.naturalWidth || 800) * scale));
+    const height = Math.max(1, Math.floor((img.naturalHeight || 600) * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Konteks kanvas tidak tersedia.');
+    }
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, width, height);
+    ctx.drawImage(img, 0, 0, width, height);
+
+    const pngDataUrl = canvas.toDataURL('image/png');
+    const pngBase64 = pngDataUrl.split(',')[1] || '';
+    // Keep Vercel serverless payload comfortably below 4.5 MB limit
+    if (pngBase64.length > 0 && pngBase64.length <= 1_800_000) {
+      return { imageBase64: pngBase64, mimeType: 'image/png' };
+    }
+
+    const jpegDataUrl = canvas.toDataURL('image/jpeg', 0.82);
+    return {
+      imageBase64: jpegDataUrl.split(',')[1] || '',
+      mimeType: 'image/jpeg',
+    };
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+export async function analyzeCertificateFile(
   blob: Blob,
   fileName: string,
+  mimeType?: string,
   externalSignal?: AbortSignal
 ): Promise<AiCertificateAnalysis> {
   const fallbackTitle = formatTitleFromFilename(fileName);
+  const isPng = isPngAttachment({ fileName, mimeType, type: blob.type });
 
   let lastExtractedText = '';
 
   try {
-    const extracted = await extractPdfContentForAi(blob);
-    lastExtractedText = extracted.extractedText;
+    let extractedText = '';
+    let imageBase64: string | undefined;
+    let payloadMimeType: string | undefined;
 
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      const offlineDraft = extractOfflineCertificateDraft(
-        extracted.extractedText,
-        fileName
-      );
-      return {
-        namaSertifikat: offlineDraft.namaSertifikat,
-        deskripsi: offlineDraft.deskripsi,
-        isFallback: true,
-        message: offlineDraft.usedPdfText
-          ? 'Anda sedang menggunakan fitur offline. Nama dan ringkasan diisi otomatis secara lokal dari teks PDF (silakan periksa sebelum menyimpan).'
-          : 'Anda sedang menggunakan fitur offline. Nama sertifikat diisi dari nama file — silakan lengkapi deskripsi secara manual.',
-      };
+    if (isPng) {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        return {
+          namaSertifikat: fallbackTitle,
+          deskripsi: '',
+          isFallback: true,
+          message:
+            'Anda sedang menggunakan fitur offline. Nama sertifikat diisi dari nama file PNG — silakan lengkapi deskripsi secara manual.',
+        };
+      }
+      const encoded = await encodeImageBlobForAi(blob);
+      imageBase64 = encoded.imageBase64;
+      payloadMimeType = encoded.mimeType;
+    } else {
+      const extracted = await extractPdfContentForAi(blob);
+      extractedText = extracted.extractedText;
+      imageBase64 = extracted.imageBase64;
+      payloadMimeType = extracted.mimeType;
+      lastExtractedText = extracted.extractedText;
+
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        const offlineDraft = extractOfflineCertificateDraft(
+          extracted.extractedText,
+          fileName
+        );
+        return {
+          namaSertifikat: offlineDraft.namaSertifikat,
+          deskripsi: offlineDraft.deskripsi,
+          isFallback: true,
+          message: offlineDraft.usedPdfText
+            ? 'Anda sedang menggunakan fitur offline. Nama dan ringkasan diisi otomatis secara lokal dari teks PDF (silakan periksa sebelum menyimpan).'
+            : 'Anda sedang menggunakan fitur offline. Nama sertifikat diisi dari nama file — silakan lengkapi deskripsi secara manual.',
+        };
+      }
     }
 
-    if (!extracted.extractedText && !extracted.imageBase64) {
+    if (!extractedText && !imageBase64) {
       return {
         namaSertifikat: fallbackTitle,
         deskripsi: '',
@@ -242,9 +313,9 @@ export async function analyzeCertificatePdf(
         },
         signal: controller.signal,
         body: JSON.stringify({
-          extractedText: extracted.extractedText,
-          imageBase64: extracted.imageBase64,
-          mimeType: extracted.mimeType,
+          extractedText,
+          imageBase64,
+          mimeType: payloadMimeType,
           fileName,
         }),
       });
@@ -261,7 +332,7 @@ export async function analyzeCertificatePdf(
       if (!fallbackMessage) {
         if (response.status === 413) {
           fallbackMessage =
-            'Ukuran gambar pindaian terlalu besar untuk diproses AI. Nama sertifikat diisi dari nama file.';
+            'Ukuran gambar terlalu besar untuk diproses AI. Nama sertifikat diisi dari nama file.';
         } else if (response.status === 504) {
           fallbackMessage =
             'Waktu tunggu layanan AI habis. Nama sertifikat diisi dari nama file.';
@@ -322,6 +393,14 @@ export async function analyzeCertificatePdf(
         : 'Pengisian otomatis gagal (periksa koneksi). Nama sertifikat diisi dari nama file.',
     };
   }
+}
+
+export async function analyzeCertificatePdf(
+  blob: Blob,
+  fileName: string,
+  externalSignal?: AbortSignal
+): Promise<AiCertificateAnalysis> {
+  return analyzeCertificateFile(blob, fileName, blob.type, externalSignal);
 }
 
 function escapePdfText(input: string): string {

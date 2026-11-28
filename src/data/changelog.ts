@@ -1,8 +1,21 @@
 import type { ReleaseNote } from '../types/update';
 
-export const APP_VERSION = '1.5.0';
+export const APP_VERSION = '1.6.0';
 
 export const APP_RELEASES: ReleaseNote[] = [
+  {
+    version: '1.6.0',
+    dateLabel: '27 November 2026',
+    title: 'Dukungan Upload PNG & Multi-File per Sertifikat (PDF + PNG)',
+    summary:
+      'Kini setiap sertifikat mendukung unggahan gambar PNG selain PDF, serta dapat menyimpan lebih dari satu file lampiran sekaligus (misalnya 1 PDF dan 1 PNG) lengkap dengan pratinjau bergantian, edit lampiran, dan backup .upnvjdats v3.',
+    highlights: [
+      'Dukungan unggah sertifikat format gambar PNG (.png) selain dokumen PDF (.pdf), termasuk analisis AI otomatis dari gambar PNG dan pratinjau zoom responsif.',
+      'Multi-File per Sertifikat: satu sertifikat dapat menampung banyak lampiran sekaligus (contoh: file pertama PDF dan file kedua PNG), baik saat membuat sertifikat baru maupun saat mengedit data sertifikat.',
+      'Pratinjau & Unduh Fleksibel: di halaman Detail Sertifikat tersedia tab pemilih file untuk berpindah pratinjau antara PDF dan PNG serta opsi Unduh File Ini atau Unduh Semua.',
+      'Pembaruan format arsip .upnvjdats v3 agar seluruh lampiran PDF & PNG setiap sertifikat ikut dicadangkan dan dipulihkan utuh di perangkat apa pun.',
+    ],
+  },
   {
     version: '1.5.0',
     dateLabel: '21 November 2026',

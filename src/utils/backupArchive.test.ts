@@ -84,6 +84,75 @@ test('v2 .upnvjdats archive detects bit-level corruption in PDF payload', async 
   assert.match(corrupted.error || '', /integritas|rusak/i);
 });
 
+test('createUpnvjdatsBlobFromRecords creates streaming v3 .upnvjdats archive for multi-file PDF + PNG certificates', async () => {
+  const pdfBlob = new Blob(['%PDF-1.4\n%SeminarContent\n%%EOF'], {
+    type: 'application/pdf',
+  });
+  const pngBytes = new Uint8Array([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4,
+  ]);
+  const pngBlob = new Blob([pngBytes], { type: 'image/png' });
+
+  const multiRecord: CertificateRecord = {
+    id: 'cert-v3-multi',
+    namaSertifikat: 'Seminar Akuntansi Multi Lampiran',
+    deskripsi: 'Memiliki 1 PDF dan 1 PNG.',
+    jenisSertifikat: 'Seminar',
+    tanggalDiperoleh: '2026-11-27',
+    isSyaratSkripsi: true,
+    fileName: 'seminar.pdf',
+    fileSize: pdfBlob.size + pngBlob.size,
+    mimeType: 'application/pdf',
+    pdfBlob,
+    attachments: [
+      {
+        id: 'att-pdf',
+        fileName: 'seminar.pdf',
+        fileSize: pdfBlob.size,
+        mimeType: 'application/pdf',
+        blob: pdfBlob,
+      },
+      {
+        id: 'att-png',
+        fileName: 'seminar-bukti.png',
+        fileSize: pngBlob.size,
+        mimeType: 'image/png',
+        blob: pngBlob,
+      },
+    ],
+    createdAt: '2026-11-27T08:00:00.000Z',
+    updatedAt: '2026-11-27T08:00:00.000Z',
+  };
+
+  const archiveBlob = await createUpnvjdatsBlobFromRecords([multiRecord]);
+  const head = new Uint8Array(await archiveBlob.slice(0, 9).arrayBuffer());
+  assert.deepEqual(Array.from(head.subarray(0, 8)), Array.from(UPNVJDATS_MAGIC));
+  assert.equal(head[8], 3);
+
+  const decoded = await readBackupFile(archiveBlob);
+  assert.equal(decoded.valid, true);
+  assert.equal(decoded.format, 'upnvjdats-v3');
+  assert.equal(decoded.records?.length, 1);
+
+  const restored = decoded.records![0];
+  assert.equal(restored.attachments?.length, 2);
+  assert.equal(restored.attachments?.[0].fileName, 'seminar.pdf');
+  assert.equal(restored.attachments?.[0].mimeType, 'application/pdf');
+  assert.equal(restored.attachments?.[1].fileName, 'seminar-bukti.png');
+  assert.equal(restored.attachments?.[1].mimeType, 'image/png');
+  assert.deepEqual(
+    Array.from(new Uint8Array(await restored.attachments![1].blob.arrayBuffer())),
+    Array.from(pngBytes)
+  );
+
+  // Corrupt last byte of PNG attachment
+  const tampered = new Uint8Array(await archiveBlob.arrayBuffer());
+  tampered[tampered.length - 1] ^= 0xff;
+  const corrupted = await readBackupFile(new Blob([tampered]));
+  assert.equal(corrupted.valid, false);
+  assert.match(corrupted.error || '', /integritas|rusak/i);
+});
+
 test('encodeUpnvjdatsArchive creates UPNVJDTS v1 binary header and round-trips with compression', async () => {
   const archive = await encodeUpnvjdatsArchive(SAMPLE_PAYLOAD);
   assert.deepEqual(

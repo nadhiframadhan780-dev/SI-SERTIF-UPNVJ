@@ -24,6 +24,9 @@ import {
   filterAndSortCertificates,
   formatFileSize,
   formatIndonesianDate,
+  getCertificateAttachments,
+  getCertificateTotalSize,
+  summarizeAttachmentFormats,
 } from '../utils/certificateLogic';
 
 interface CertificatesViewProps {
@@ -95,7 +98,8 @@ export const CertificatesView: React.FC<CertificatesViewProps> = ({
         </h1>
         <p className="mx-auto mt-1.5 max-w-md text-sm text-slate-600">
           Mulai simpan sertifikat seminar, pelatihan, lomba, atau magang Anda
-          dalam format PDF agar mudah dicari dan dikelompokkan kapan saja.
+          dalam format PDF maupun PNG (bisa lebih dari 1 file per sertifikat)
+          agar mudah dicari kapan saja.
         </p>
         <button
           type="button"
@@ -284,33 +288,43 @@ export const CertificatesView: React.FC<CertificatesViewProps> = ({
         </div>
       ) : viewMode === 'card' ? (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {filtered.map((cert) => (
-            <article
-              key={cert.id}
-              className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 transition-shadow hover:shadow-md hover:shadow-slate-900/5"
-            >
-              <div>
-                <h2 className="text-base font-bold text-slate-900 leading-snug line-clamp-2">
-                  {cert.namaSertifikat}
-                </h2>
-                <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
-                  <span className="font-semibold text-teal-700">
-                    {cert.jenisSertifikat}
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span className="tabular-nums">
-                    {formatIndonesianDate(cert.tanggalDiperoleh)}
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-mono tabular-nums">
-                    {formatFileSize(cert.fileSize)}
-                  </span>
-                </div>
+          {filtered.map((cert) => {
+            const attachments = getCertificateAttachments(cert);
+            const totalSize = getCertificateTotalSize(cert);
+            const formatSummary = summarizeAttachmentFormats(attachments);
+            return (
+              <article
+                key={cert.id}
+                className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 transition-shadow hover:shadow-md hover:shadow-slate-900/5"
+              >
+                <div>
+                  <h2 className="text-base font-bold text-slate-900 leading-snug line-clamp-2">
+                    {cert.namaSertifikat}
+                  </h2>
+                  <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
+                    <span className="font-semibold text-teal-700">
+                      {cert.jenisSertifikat}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span className="tabular-nums">
+                      {formatIndonesianDate(cert.tanggalDiperoleh)}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span className="tabular-nums">
+                      {attachments.length > 1
+                        ? `${attachments.length} File (${formatSummary})`
+                        : formatSummary}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-mono tabular-nums">
+                      {formatFileSize(totalSize)}
+                    </span>
+                  </div>
 
-                <p className="mt-3 text-xs leading-relaxed text-slate-600 line-clamp-3">
-                  {cert.deskripsi}
-                </p>
-              </div>
+                  <p className="mt-3 text-xs leading-relaxed text-slate-600 line-clamp-3">
+                    {cert.deskripsi}
+                  </p>
+                </div>
 
               <div className="mt-4 pt-3.5 border-t border-slate-100 flex items-center justify-between gap-2">
                 <span
@@ -346,7 +360,7 @@ export const CertificatesView: React.FC<CertificatesViewProps> = ({
                   <button
                     type="button"
                     onClick={() => onDownload(cert)}
-                    aria-label={`Unduh PDF ${cert.namaSertifikat}`}
+                    aria-label={`Unduh file ${cert.namaSertifikat}`}
                     className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-600 transition-colors hover:bg-emerald-50 hover:text-emerald-700"
                   >
                     <Download className="h-4 w-4" />
@@ -362,7 +376,8 @@ export const CertificatesView: React.FC<CertificatesViewProps> = ({
                 </div>
               </div>
             </article>
-          ))}
+            );
+          })}
         </div>
       ) : (
         <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
@@ -379,76 +394,84 @@ export const CertificatesView: React.FC<CertificatesViewProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filtered.map((cert) => (
-                  <tr
-                    key={cert.id}
-                    className="transition-colors hover:bg-slate-50/80"
-                  >
-                    <td className="px-4 py-3 max-w-[280px]">
-                      <p className="font-semibold text-slate-900 truncate">
-                        {cert.namaSertifikat}
-                      </p>
-                      <p className="text-xs text-slate-500 truncate">
-                        {cert.fileName}
-                      </p>
-                    </td>
-                    <td className="px-4 py-3 text-xs font-medium text-teal-700 whitespace-nowrap">
-                      {cert.jenisSertifikat}
-                    </td>
-                    <td className="px-4 py-3 text-xs text-slate-600 tabular-nums whitespace-nowrap">
-                      {formatIndonesianDate(cert.tanggalDiperoleh)}
-                    </td>
-                    <td className="px-4 py-3 text-xs whitespace-nowrap">
-                      {cert.isSyaratSkripsi ? (
-                        <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
-                          <GraduationCap className="h-3.5 w-3.5" />
-                          Ya
-                        </span>
-                      ) : (
-                        <span className="text-slate-400">Tidak</span>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 text-right font-mono text-xs text-slate-500 tabular-nums whitespace-nowrap">
-                      {formatFileSize(cert.fileSize)}
-                    </td>
-                    <td className="px-4 py-3 text-right whitespace-nowrap">
-                      <div className="inline-flex items-center justify-end gap-1">
-                        <button
-                          type="button"
-                          onClick={() => onViewDetail(cert)}
-                          aria-label={`Lihat pratinjau ${cert.namaSertifikat}`}
-                          className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-600 hover:bg-teal-50 hover:text-teal-700"
-                        >
-                          <Eye className="h-4 w-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onEdit(cert)}
-                          aria-label={`Edit ${cert.namaSertifikat}`}
-                          className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-600 hover:bg-amber-50 hover:text-amber-700"
-                        >
-                          <Edit3 className="h-4 w-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onDownload(cert)}
-                          aria-label={`Unduh PDF ${cert.namaSertifikat}`}
-                          className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-600 hover:bg-emerald-50 hover:text-emerald-700"
-                        >
-                          <Download className="h-4 w-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onDelete(cert)}
-                          aria-label={`Hapus ${cert.namaSertifikat}`}
-                          className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-red-50 hover:text-red-600"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                {filtered.map((cert) => {
+                  const attachments = getCertificateAttachments(cert);
+                  const totalSize = getCertificateTotalSize(cert);
+                  const formatSummary = summarizeAttachmentFormats(attachments);
+                  return (
+                    <tr
+                      key={cert.id}
+                      className="transition-colors hover:bg-slate-50/80"
+                    >
+                      <td className="px-4 py-3 max-w-[280px]">
+                        <p className="font-semibold text-slate-900 truncate">
+                          {cert.namaSertifikat}
+                        </p>
+                        <p className="text-xs text-slate-500 truncate tabular-nums">
+                          {cert.fileName}
+                          {attachments.length > 1
+                            ? ` (+${attachments.length - 1} file · ${formatSummary})`
+                            : ` (${formatSummary})`}
+                        </p>
+                      </td>
+                      <td className="px-4 py-3 text-xs font-medium text-teal-700 whitespace-nowrap">
+                        {cert.jenisSertifikat}
+                      </td>
+                      <td className="px-4 py-3 text-xs text-slate-600 tabular-nums whitespace-nowrap">
+                        {formatIndonesianDate(cert.tanggalDiperoleh)}
+                      </td>
+                      <td className="px-4 py-3 text-xs whitespace-nowrap">
+                        {cert.isSyaratSkripsi ? (
+                          <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
+                            <GraduationCap className="h-3.5 w-3.5" />
+                            Ya
+                          </span>
+                        ) : (
+                          <span className="text-slate-400">Tidak</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-right font-mono text-xs text-slate-500 tabular-nums whitespace-nowrap">
+                        {formatFileSize(totalSize)}
+                      </td>
+                      <td className="px-4 py-3 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center justify-end gap-1">
+                          <button
+                            type="button"
+                            onClick={() => onViewDetail(cert)}
+                            aria-label={`Lihat pratinjau ${cert.namaSertifikat}`}
+                            className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-600 hover:bg-teal-50 hover:text-teal-700"
+                          >
+                            <Eye className="h-4 w-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onEdit(cert)}
+                            aria-label={`Edit ${cert.namaSertifikat}`}
+                            className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-600 hover:bg-amber-50 hover:text-amber-700"
+                          >
+                            <Edit3 className="h-4 w-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onDownload(cert)}
+                            aria-label={`Unduh file ${cert.namaSertifikat}`}
+                            className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-600 hover:bg-emerald-50 hover:text-emerald-700"
+                          >
+                            <Download className="h-4 w-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onDelete(cert)}
+                            aria-label={`Hapus ${cert.namaSertifikat}`}
+                            className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-red-50 hover:text-red-600"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

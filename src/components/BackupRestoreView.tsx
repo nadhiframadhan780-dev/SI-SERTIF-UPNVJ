@@ -16,7 +16,11 @@ import {
   readBackupFile,
   UPNVJDATS_EXTENSION,
 } from '../utils/backupArchive';
-import { formatFileSize } from '../utils/certificateLogic';
+import {
+  formatFileSize,
+  getCertificateAttachments,
+  getCertificateTotalSize,
+} from '../utils/certificateLogic';
 import {
   clearAllCertificates,
   getAllCertificates,
@@ -46,7 +50,14 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
   const [isDraggingRestore, setIsDraggingRestore] = useState(false);
   const [restoreMode, setRestoreMode] = useState<'merge' | 'replace'>('merge');
 
-  const totalBytes = certificates.reduce((sum, c) => sum + c.fileSize, 0);
+  const totalBytes = certificates.reduce(
+    (sum, c) => sum + getCertificateTotalSize(c),
+    0
+  );
+  const totalAttachmentFiles = certificates.reduce(
+    (sum, c) => sum + getCertificateAttachments(c).length,
+    0
+  );
 
   const handleExport = async () => {
     if (certificates.length === 0) {
@@ -74,10 +85,14 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
       // Delay revocation so mobile Safari / Android Chrome / WebViews finish reading the Blob URL
       window.setTimeout(() => URL.revokeObjectURL(url), 2000);
 
+      const totalExportedFiles = allCerts.reduce(
+        (sum, c) => sum + getCertificateAttachments(c).length,
+        0
+      );
       showToast(
         'success',
         'Backup .upnvjdats Berhasil Diunduh',
-        `${allCerts.length} sertifikat beserta file PDF telah dikemas (${formatFileSize(blob.size)}).`
+        `${allCerts.length} sertifikat (${totalExportedFiles} file PDF/PNG) telah dikemas (${formatFileSize(blob.size)}).`
       );
     } catch {
       showToast(
@@ -213,21 +228,21 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
           <p className="mt-2 font-mono text-2xl font-bold text-slate-900 tabular-nums">
             {certificates.length} Sertifikat
           </p>
-          <p className="mt-1 text-xs text-slate-500">
-            Tersimpan persisten di IndexedDB browser
+          <p className="mt-1 text-xs text-slate-500 tabular-nums">
+            {totalAttachmentFiles} file lampiran (PDF & PNG) di IndexedDB
           </p>
         </div>
 
         <div className="rounded-2xl border border-slate-200 bg-white p-5">
           <div className="flex items-center justify-between text-slate-500">
-            <span className="text-xs font-medium">Total Ukuran Dokumen PDF</span>
+            <span className="text-xs font-medium">Total Ukuran Dokumen</span>
             <HardDrive className="h-4.5 w-4.5 text-emerald-600" aria-hidden="true" />
           </div>
           <p className="mt-2 font-mono text-2xl font-bold text-slate-900 tabular-nums">
             {formatFileSize(totalBytes)}
           </p>
           <p className="mt-1 text-xs text-slate-500">
-            Mendukung dokumen PDF hingga 1 GB per file
+            Mendukung PDF & PNG hingga 1 GB per file
           </p>
         </div>
       </section>
@@ -253,7 +268,7 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
             </h2>
             <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
               Mengemas seluruh metadata sertifikat, status syarat skripsi, dan
-              file PDF asli menjadi satu arsip terkompresi{' '}
+              seluruh file PDF maupun PNG lampiran ke satu arsip{' '}
               <code className="font-mono text-xs">.upnvjdats</code> lengkap
               dengan verifikasi integritas data lintas perangkat.
             </p>

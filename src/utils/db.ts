@@ -92,20 +92,45 @@ function base64ToBlob(base64: string, mimeType = 'application/pdf'): Blob {
 export async function exportBackupPayload(): Promise<BackupFilePayload> {
   const certs = await getAllCertificates();
   const serialized: SerializedCertificateBackup[] = await Promise.all(
-    certs.map(async (c) => ({
-      id: c.id,
-      namaSertifikat: c.namaSertifikat,
-      deskripsi: c.deskripsi,
-      jenisSertifikat: c.jenisSertifikat,
-      tanggalDiperoleh: c.tanggalDiperoleh,
-      isSyaratSkripsi: c.isSyaratSkripsi,
-      fileName: c.fileName,
-      fileSize: c.fileSize,
-      mimeType: c.mimeType || 'application/pdf',
-      pdfBase64: await blobToBase64(c.pdfBlob),
-      createdAt: c.createdAt,
-      updatedAt: c.updatedAt,
-    }))
+    certs.map(async (c) => {
+      const attachments =
+        c.attachments && c.attachments.length > 0
+          ? c.attachments
+          : [
+              {
+                id: `${c.id}-file-0`,
+                fileName: c.fileName,
+                fileSize: c.fileSize || c.pdfBlob.size,
+                mimeType: c.mimeType || 'application/pdf',
+                blob: c.pdfBlob,
+              },
+            ];
+      const serializedAttachments = await Promise.all(
+        attachments.map(async (att) => ({
+          id: att.id,
+          fileName: att.fileName,
+          fileSize: att.fileSize || att.blob.size,
+          mimeType: att.mimeType || 'application/pdf',
+          dataBase64: await blobToBase64(att.blob),
+        }))
+      );
+      const primary = serializedAttachments[0];
+      return {
+        id: c.id,
+        namaSertifikat: c.namaSertifikat,
+        deskripsi: c.deskripsi,
+        jenisSertifikat: c.jenisSertifikat,
+        tanggalDiperoleh: c.tanggalDiperoleh,
+        isSyaratSkripsi: c.isSyaratSkripsi,
+        fileName: primary.fileName,
+        fileSize: serializedAttachments.reduce((s, a) => s + a.fileSize, 0),
+        mimeType: primary.mimeType,
+        pdfBase64: primary.dataBase64,
+        attachments: serializedAttachments,
+        createdAt: c.createdAt,
+        updatedAt: c.updatedAt,
+      };
+    })
   );
 
   return {
@@ -129,10 +154,35 @@ export async function restoreBackupPayload(
 
   let count = 0;
   for (const item of payload.certificates) {
-    const pdfBlob = base64ToBlob(
-      item.pdfBase64,
-      item.mimeType || 'application/pdf'
-    );
+    const attachments =
+      item.attachments && item.attachments.length > 0
+        ? item.attachments.map((att, idx) => {
+            const mimeType = att.mimeType || 'application/pdf';
+            const blob = base64ToBlob(att.dataBase64, mimeType);
+            return {
+              id: att.id || `${item.id}-file-${idx}`,
+              fileName: att.fileName || `sertifikat-${idx + 1}.pdf`,
+              fileSize: att.fileSize || blob.size,
+              mimeType,
+              blob,
+            };
+          })
+        : [
+            (() => {
+              const mimeType = item.mimeType || 'application/pdf';
+              const blob = base64ToBlob(item.pdfBase64, mimeType);
+              return {
+                id: `${item.id}-file-0`,
+                fileName: item.fileName || 'sertifikat.pdf',
+                fileSize: item.fileSize || blob.size,
+                mimeType,
+                blob,
+              };
+            })(),
+          ];
+
+    const primary = attachments[0];
+    const totalSize = attachments.reduce((sum, a) => sum + a.fileSize, 0);
     const record: CertificateRecord = {
       id: item.id,
       namaSertifikat: item.namaSertifikat,
@@ -141,10 +191,11 @@ export async function restoreBackupPayload(
       tanggalDiperoleh:
         item.tanggalDiperoleh || new Date().toISOString().slice(0, 10),
       isSyaratSkripsi: Boolean(item.isSyaratSkripsi),
-      fileName: item.fileName || 'sertifikat.pdf',
-      fileSize: item.fileSize || pdfBlob.size,
-      mimeType: item.mimeType || 'application/pdf',
-      pdfBlob,
+      fileName: primary.fileName,
+      fileSize: totalSize,
+      mimeType: primary.mimeType,
+      pdfBlob: primary.blob,
+      attachments,
       createdAt: item.createdAt || new Date().toISOString(),
       updatedAt: item.updatedAt || new Date().toISOString(),
     };

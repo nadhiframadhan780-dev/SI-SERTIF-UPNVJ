@@ -6,6 +6,7 @@ import {
   OFFLINE_NOTICE_TITLE,
 } from './utils/offlineSupport';
 import type {
+  CertificateAttachment,
   CertificateFormValues,
   CertificateRecord,
   NavPage,
@@ -15,6 +16,8 @@ import {
   calculateSkripsiProgress,
   collectJenisSuggestions,
   computeCategoryStats,
+  getCertificateAttachments,
+  getCertificateTotalSize,
 } from './utils/certificateLogic';
 import {
   deleteCertificateById,
@@ -378,15 +381,31 @@ function MainAppContent() {
 
   const handleUpdateCertificate = async (
     id: string,
-    values: CertificateFormValues
+    values: CertificateFormValues,
+    updatedAttachments?: CertificateAttachment[]
   ) => {
     const target = certificates.find((c) => c.id === id);
     if (!target) return;
 
     const prevSkripsiCount = skripsiProgress.completedCount;
+    const nextAttachments =
+      updatedAttachments && updatedAttachments.length > 0
+        ? updatedAttachments
+        : getCertificateAttachments(target);
+    const primary = nextAttachments[0];
+    const totalSize = nextAttachments.reduce(
+      (sum, att) => sum + (att.fileSize || att.blob.size),
+      0
+    );
+
     const updated: CertificateRecord = {
       ...target,
       ...values,
+      fileName: primary.fileName,
+      fileSize: totalSize,
+      mimeType: primary.mimeType,
+      pdfBlob: primary.blob,
+      attachments: nextAttachments,
       updatedAt: new Date().toISOString(),
     };
 
@@ -445,7 +464,7 @@ function MainAppContent() {
   const handleDeleteCertificate = async (cert: CertificateRecord) => {
     const ok = await confirm({
       title: 'Hapus Sertifikat?',
-      message: `Sertifikat "${cert.namaSertifikat}" beserta file PDF-nya akan dihapus permanen dari penyimpanan perangkat ini.`,
+      message: `Sertifikat "${cert.namaSertifikat}" beserta seluruh file lampirannya akan dihapus permanen dari penyimpanan perangkat ini.`,
       confirmLabel: 'Ya, Hapus',
       cancelLabel: 'Batal',
       variant: 'danger',
@@ -465,20 +484,60 @@ function MainAppContent() {
     );
   };
 
-  const handleDownloadPdf = (cert: CertificateRecord) => {
-    const url = URL.createObjectURL(cert.pdfBlob);
+  const triggerSingleBlobDownload = (blob: Blob, fileName: string) => {
+    const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = cert.fileName || `${cert.namaSertifikat}.pdf`;
+    link.download = fileName;
+    link.rel = 'noopener';
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 2000);
+  };
+
+  const handleDownloadPdf = (
+    cert: CertificateRecord,
+    specificAttachment?: CertificateAttachment
+  ) => {
+    if (specificAttachment) {
+      triggerSingleBlobDownload(
+        specificAttachment.blob,
+        specificAttachment.fileName
+      );
+      showToast(
+        'info',
+        'Mengunduh File Sertifikat',
+        `File "${specificAttachment.fileName}" sedang diunduh.`
+      );
+      return;
+    }
+
+    const attachments = getCertificateAttachments(cert);
+    if (attachments.length <= 1) {
+      const target = attachments[0];
+      triggerSingleBlobDownload(
+        target.blob,
+        target.fileName || `${cert.namaSertifikat}.pdf`
+      );
+      showToast(
+        'info',
+        'Mengunduh Sertifikat',
+        `File "${target.fileName}" sedang diunduh.`
+      );
+      return;
+    }
+
+    attachments.forEach((att, idx) => {
+      window.setTimeout(() => {
+        triggerSingleBlobDownload(att.blob, att.fileName);
+      }, idx * 180);
+    });
 
     showToast(
       'info',
-      'Mengunduh Sertifikat',
-      `File "${cert.fileName}" sedang diunduh.`
+      `Mengunduh ${attachments.length} File Sertifikat`,
+      `Seluruh lampiran untuk "${cert.namaSertifikat}" sedang diunduh.`
     );
   };
 
@@ -643,7 +702,7 @@ function MainAppContent() {
                 <AddCertificateView
                   jenisSuggestions={jenisSuggestions}
                   certificatesTotalBytes={certificates.reduce(
-                    (sum, c) => sum + c.fileSize,
+                    (sum, c) => sum + getCertificateTotalSize(c),
                     0
                   )}
                   onSaveCertificate={handleSaveNewCertificate}

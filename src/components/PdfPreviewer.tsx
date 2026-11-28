@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -8,17 +8,20 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import { isPngAttachment } from '../utils/certificateLogic';
 import { loadPdfDocument } from '../utils/pdfService';
 
 interface PdfPreviewerProps {
   pdfBlob: Blob | null;
   fileName?: string;
+  mimeType?: string;
   maxHeightClass?: string;
 }
 
 export const PdfPreviewer: React.FC<PdfPreviewerProps> = ({
   pdfBlob,
   fileName,
+  mimeType,
   maxHeightClass = 'max-h-[460px]',
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -28,6 +31,22 @@ export const PdfPreviewer: React.FC<PdfPreviewerProps> = ({
   const [zoom, setZoom] = useState(1);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [pngUrl, setPngUrl] = useState<string | null>(null);
+  const [pngDimensions, setPngDimensions] = useState<{
+    width: number;
+    height: number;
+  } | null>(null);
+
+  const isPng = useMemo(
+    () =>
+      Boolean(pdfBlob) &&
+      isPngAttachment({
+        fileName,
+        mimeType,
+        type: pdfBlob?.type,
+      }),
+    [pdfBlob, fileName, mimeType]
+  );
 
   const pdfDocRef = useRef<{
     blob: Blob;
@@ -37,7 +56,26 @@ export const PdfPreviewer: React.FC<PdfPreviewerProps> = ({
   useEffect(() => {
     setCurrentPage(1);
     setZoom(1);
-  }, [pdfBlob]);
+    setError(null);
+    setNumPages(0);
+    setPngDimensions(null);
+  }, [pdfBlob, isPng]);
+
+  useEffect(() => {
+    if (!pdfBlob || !isPng) {
+      setPngUrl(null);
+      return;
+    }
+
+    setLoading(true);
+    setError(null);
+    const objectUrl = URL.createObjectURL(pdfBlob);
+    setPngUrl(objectUrl);
+
+    return () => {
+      URL.revokeObjectURL(objectUrl);
+    };
+  }, [pdfBlob, isPng]);
 
   useEffect(() => {
     return () => {
@@ -49,13 +87,13 @@ export const PdfPreviewer: React.FC<PdfPreviewerProps> = ({
   }, [pdfBlob]);
 
   useEffect(() => {
-    if (!pdfBlob) return;
+    if (!pdfBlob || isPng) return;
     let cancelled = false;
     let renderTask: { cancel: () => void; promise: Promise<void> } | null =
       null;
 
     async function renderPage() {
-      if (!pdfBlob) return;
+      if (!pdfBlob || isPng) return;
       setLoading(true);
       setError(null);
       try {
@@ -135,11 +173,23 @@ export const PdfPreviewer: React.FC<PdfPreviewerProps> = ({
         }
       }
     };
-  }, [pdfBlob, currentPage, zoom]);
+  }, [pdfBlob, isPng, currentPage, zoom]);
 
   if (!pdfBlob) {
     return null;
   }
+
+  const containerInnerWidth = containerRef.current?.clientWidth
+    ? Math.max(240, containerRef.current.clientWidth - 48)
+    : 520;
+  const computedPngWidth = pngDimensions
+    ? Math.max(
+        180,
+        Math.round(
+          Math.min(pngDimensions.width, containerInnerWidth) * zoom
+        )
+      )
+    : undefined;
 
   return (
     <div className="overflow-hidden rounded-xl border border-slate-200 bg-slate-100/80">
@@ -147,17 +197,23 @@ export const PdfPreviewer: React.FC<PdfPreviewerProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-3.5 py-2.5">
         <div className="flex items-center gap-2 min-w-0">
           <span className="truncate text-xs font-medium text-slate-700 max-w-[180px] sm:max-w-[260px]">
-            {fileName || 'Pratinjau Sertifikat.pdf'}
+            {fileName || (isPng ? 'Pratinjau Sertifikat.png' : 'Pratinjau Sertifikat.pdf')}
           </span>
-          {numPages > 0 && (
-            <span className="text-xs text-slate-400 tabular-nums whitespace-nowrap">
-              · Hal {currentPage}/{numPages}
+          {isPng ? (
+            <span className="text-xs text-slate-400 whitespace-nowrap">
+              · Gambar PNG
             </span>
+          ) : (
+            numPages > 0 && (
+              <span className="text-xs text-slate-400 tabular-nums whitespace-nowrap">
+                · Hal {currentPage}/{numPages}
+              </span>
+            )
           )}
         </div>
 
         <div className="flex items-center gap-1.5">
-          {numPages > 1 && (
+          {!isPng && numPages > 1 && (
             <div className="flex items-center gap-1 pr-2 border-r border-slate-200">
               <button
                 type="button"
@@ -184,7 +240,9 @@ export const PdfPreviewer: React.FC<PdfPreviewerProps> = ({
 
           <button
             type="button"
-            onClick={() => setZoom((z) => Math.max(0.6, Number((z - 0.15).toFixed(2))))}
+            onClick={() =>
+              setZoom((z) => Math.max(0.6, Number((z - 0.15).toFixed(2))))
+            }
             disabled={zoom <= 0.6}
             aria-label="Perkecil pratinjau"
             className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-40"
@@ -196,7 +254,9 @@ export const PdfPreviewer: React.FC<PdfPreviewerProps> = ({
           </span>
           <button
             type="button"
-            onClick={() => setZoom((z) => Math.min(2.2, Number((z + 0.15).toFixed(2))))}
+            onClick={() =>
+              setZoom((z) => Math.min(2.2, Number((z + 0.15).toFixed(2))))
+            }
             disabled={zoom >= 2.2}
             aria-label="Perbesar pratinjau"
             className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-40"
@@ -223,7 +283,9 @@ export const PdfPreviewer: React.FC<PdfPreviewerProps> = ({
           <div className="absolute inset-0 z-10 flex items-center justify-center bg-slate-100/70 backdrop-blur-[1px]">
             <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-slate-700 shadow-sm">
               <Loader2 className="h-4 w-4 animate-spin text-teal-600" />
-              <span>Memuat halaman PDF...</span>
+              <span>
+                {isPng ? 'Memuat gambar PNG...' : 'Memuat halaman PDF...'}
+              </span>
             </div>
           </div>
         )}
@@ -233,6 +295,37 @@ export const PdfPreviewer: React.FC<PdfPreviewerProps> = ({
             <FileWarning className="h-8 w-8 text-amber-500" />
             <p className="text-sm font-medium text-slate-800">{error}</p>
           </div>
+        ) : isPng ? (
+          pngUrl ? (
+            <div className="mx-auto w-fit rounded-sm border border-slate-200 bg-white p-1.5 shadow-md shadow-slate-900/10">
+              <img
+                src={pngUrl}
+                alt={fileName || 'Pratinjau sertifikat PNG'}
+                referrerPolicy="no-referrer"
+                data-testid="png-preview-image"
+                style={
+                  computedPngWidth
+                    ? { width: `${computedPngWidth}px`, maxWidth: 'none' }
+                    : { maxWidth: '100%' }
+                }
+                onLoad={(e) => {
+                  const img = e.currentTarget;
+                  setPngDimensions({
+                    width: img.naturalWidth || 520,
+                    height: img.naturalHeight || 360,
+                  });
+                  setLoading(false);
+                }}
+                onError={() => {
+                  setLoading(false);
+                  setError(
+                    'Pratinjau gambar PNG gagal dimuat. File tetap dapat diunduh.'
+                  );
+                }}
+                className="block h-auto rounded-[2px]"
+              />
+            </div>
+          ) : null
         ) : (
           <div className="mx-auto w-fit rounded-sm border border-slate-200 bg-white p-1.5 shadow-md shadow-slate-900/10">
             <canvas

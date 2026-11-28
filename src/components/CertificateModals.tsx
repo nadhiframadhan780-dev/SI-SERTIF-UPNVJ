@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   CheckCircle2,
@@ -6,27 +6,40 @@ import {
   Edit3,
   FileText,
   GraduationCap,
+  Image as ImageIcon,
+  Plus,
   Trash2,
   X,
 } from 'lucide-react';
 import type {
+  CertificateAttachment,
   CertificateFormValues,
   CertificateRecord,
 } from '../types/certificate';
 import {
   formatFileSize,
   formatIndonesianDate,
+  getCertificateAttachments,
+  getCertificateTotalSize,
+  getFileFormatLabel,
+  normalizeAttachmentMimeType,
+  summarizeAttachmentFormats,
+  validateCertificateFile,
   validateCertificateForm,
   type FormValidationErrors,
 } from '../utils/certificateLogic';
 import { PdfPreviewer } from './PdfPreviewer';
+import { useFeedback } from './ToastProvider';
 
 interface DetailModalProps {
   certificate: CertificateRecord | null;
   onClose: () => void;
   onEdit: (cert: CertificateRecord) => void;
   onDelete: (cert: CertificateRecord) => void;
-  onDownload: (cert: CertificateRecord) => void;
+  onDownload: (
+    cert: CertificateRecord,
+    attachment?: CertificateAttachment
+  ) => void;
 }
 
 export const CertificateDetailModal: React.FC<DetailModalProps> = ({
@@ -36,7 +49,23 @@ export const CertificateDetailModal: React.FC<DetailModalProps> = ({
   onDelete,
   onDownload,
 }) => {
+  const [activeIndex, setActiveIndex] = useState(0);
+
+  const attachments = useMemo(
+    () => (certificate ? getCertificateAttachments(certificate) : []),
+    [certificate]
+  );
+
+  useEffect(() => {
+    setActiveIndex(0);
+  }, [certificate?.id]);
+
   if (!certificate) return null;
+
+  const safeIndex = Math.min(activeIndex, Math.max(0, attachments.length - 1));
+  const activeAttachment = attachments[safeIndex] || attachments[0];
+  const totalSize = getCertificateTotalSize(certificate);
+  const formatSummary = summarizeAttachmentFormats(attachments);
 
   return (
     <div
@@ -73,8 +102,12 @@ export const CertificateDetailModal: React.FC<DetailModalProps> = ({
                 {formatIndonesianDate(certificate.tanggalDiperoleh)}
               </span>
               <span aria-hidden="true">·</span>
+              <span className="tabular-nums">
+                {attachments.length} File ({formatSummary})
+              </span>
+              <span aria-hidden="true">·</span>
               <span className="font-mono tabular-nums">
-                {formatFileSize(certificate.fileSize)}
+                {formatFileSize(totalSize)}
               </span>
               <span aria-hidden="true">·</span>
               <span
@@ -118,20 +151,79 @@ export const CertificateDetailModal: React.FC<DetailModalProps> = ({
           </div>
 
           <div>
-            <div className="mb-2 flex items-center justify-between">
+            <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
-                Pratinjau Dokumen PDF
+                Pratinjau Dokumen Sertifikat ({attachments.length} File)
               </h3>
-              <span className="flex items-center gap-1.5 text-xs text-slate-500">
-                <FileText className="h-3.5 w-3.5" aria-hidden="true" />
-                {certificate.fileName}
-              </span>
+              {attachments.length > 1 && activeAttachment && (
+                <button
+                  type="button"
+                  onClick={() => onDownload(certificate, activeAttachment)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-teal-700 hover:bg-teal-50 whitespace-nowrap"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>
+                    Unduh File Ini ({getFileFormatLabel(activeAttachment)})
+                  </span>
+                </button>
+              )}
             </div>
-            <PdfPreviewer
-              pdfBlob={certificate.pdfBlob}
-              fileName={certificate.fileName}
-              maxHeightClass="max-h-[420px]"
-            />
+
+            {/* Interactive File Switcher */}
+            {attachments.length > 1 && (
+              <div
+                className="mb-3 flex flex-wrap items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 p-1.5"
+                role="tablist"
+                aria-label="Pilih lampiran sertifikat"
+              >
+                {attachments.map((att, idx) => {
+                  const isActive = idx === safeIndex;
+                  const label = getFileFormatLabel(att);
+                  const isPng = label === 'PNG';
+                  return (
+                    <button
+                      key={att.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={isActive}
+                      onClick={() => setActiveIndex(idx)}
+                      className={`inline-flex max-w-full items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                        isActive
+                          ? 'bg-white text-teal-800 shadow-xs ring-1 ring-slate-200'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {isPng ? (
+                        <ImageIcon
+                          className="h-3.5 w-3.5 shrink-0 text-emerald-600"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <FileText
+                          className="h-3.5 w-3.5 shrink-0 text-teal-600"
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span className="truncate max-w-[180px]">
+                        {idx + 1}. {att.fileName}
+                      </span>
+                      <span className="text-[11px] font-mono text-slate-400">
+                        ({label})
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {activeAttachment && (
+              <PdfPreviewer
+                pdfBlob={activeAttachment.blob}
+                fileName={activeAttachment.fileName}
+                mimeType={activeAttachment.mimeType}
+                maxHeightClass="max-h-[420px]"
+              />
+            )}
           </div>
         </div>
 
@@ -153,7 +245,7 @@ export const CertificateDetailModal: React.FC<DetailModalProps> = ({
               className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap"
             >
               <Edit3 className="h-4 w-4 text-teal-700" />
-              <span>Edit Data</span>
+              <span>Edit Data & File</span>
             </button>
             <button
               type="button"
@@ -161,7 +253,11 @@ export const CertificateDetailModal: React.FC<DetailModalProps> = ({
               className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-teal-600 px-4 py-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-teal-700 whitespace-nowrap"
             >
               <Download className="h-4 w-4" />
-              <span>Unduh PDF</span>
+              <span>
+                {attachments.length > 1
+                  ? `Unduh Semua (${attachments.length} File)`
+                  : `Unduh ${formatSummary}`}
+              </span>
             </button>
           </div>
         </div>
@@ -174,7 +270,18 @@ interface EditModalProps {
   certificate: CertificateRecord | null;
   jenisSuggestions: string[];
   onClose: () => void;
-  onSave: (id: string, values: CertificateFormValues) => Promise<void>;
+  onSave: (
+    id: string,
+    values: CertificateFormValues,
+    updatedAttachments?: CertificateAttachment[]
+  ) => Promise<void>;
+}
+
+function createEditAttachmentId(idx: number): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `att-edit-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
 export const CertificateEditModal: React.FC<EditModalProps> = ({
@@ -183,6 +290,9 @@ export const CertificateEditModal: React.FC<EditModalProps> = ({
   onClose,
   onSave,
 }) => {
+  const { showToast } = useFeedback();
+  const addFileInputRef = useRef<HTMLInputElement | null>(null);
+
   const [values, setValues] = useState<CertificateFormValues>({
     namaSertifikat: '',
     deskripsi: '',
@@ -190,6 +300,7 @@ export const CertificateEditModal: React.FC<EditModalProps> = ({
     tanggalDiperoleh: '',
     isSyaratSkripsi: false,
   });
+  const [attachments, setAttachments] = useState<CertificateAttachment[]>([]);
   const [errors, setErrors] = useState<FormValidationErrors>({});
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -203,6 +314,7 @@ export const CertificateEditModal: React.FC<EditModalProps> = ({
         tanggalDiperoleh: certificate.tanggalDiperoleh,
         isSyaratSkripsi: certificate.isSyaratSkripsi,
       });
+      setAttachments(getCertificateAttachments(certificate));
       setErrors({});
     }
   }, [certificate]);
@@ -213,11 +325,55 @@ export const CertificateEditModal: React.FC<EditModalProps> = ({
     item.toLowerCase().includes(values.jenisSertifikat.trim().toLowerCase())
   );
 
+  const handleAddFiles = (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    const validNew: CertificateAttachment[] = [];
+    const invalidMsgs: string[] = [];
+
+    Array.from(fileList).forEach((file, idx) => {
+      const check = validateCertificateFile(file);
+      if (!check.valid) {
+        invalidMsgs.push(`${file.name}: ${check.error}`);
+        return;
+      }
+      validNew.push({
+        id: createEditAttachmentId(idx),
+        fileName: file.name,
+        fileSize: file.size,
+        mimeType: normalizeAttachmentMimeType(file),
+        blob: file,
+      });
+    });
+
+    if (invalidMsgs.length > 0) {
+      showToast('error', 'File Ditolak', invalidMsgs[0]);
+    }
+    if (validNew.length > 0) {
+      setAttachments((prev) => [...prev, ...validNew]);
+      setErrors((err) => ({ ...err, pdf: undefined }));
+    }
+    if (addFileInputRef.current) {
+      addFileInputRef.current.value = '';
+    }
+  };
+
+  const handleRemoveAttachment = (attId: string) => {
+    if (attachments.length <= 1) {
+      showToast(
+        'warning',
+        'Minimal 1 File Lampiran',
+        'Setiap sertifikat harus memiliki minimal satu file PDF atau PNG.'
+      );
+      return;
+    }
+    setAttachments((prev) => prev.filter((a) => a.id !== attId));
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const validation = validateCertificateForm(values, {
-      requirePdf: false,
-      hasPdf: true,
+      requirePdf: true,
+      hasPdf: attachments.length > 0,
     });
     if (Object.keys(validation).length > 0) {
       setErrors(validation);
@@ -225,12 +381,16 @@ export const CertificateEditModal: React.FC<EditModalProps> = ({
     }
     setSaving(true);
     try {
-      await onSave(certificate.id, {
-        ...values,
-        namaSertifikat: values.namaSertifikat.trim(),
-        deskripsi: values.deskripsi.trim(),
-        jenisSertifikat: values.jenisSertifikat.trim(),
-      });
+      await onSave(
+        certificate.id,
+        {
+          ...values,
+          namaSertifikat: values.namaSertifikat.trim(),
+          deskripsi: values.deskripsi.trim(),
+          jenisSertifikat: values.jenisSertifikat.trim(),
+        },
+        attachments
+      );
       onClose();
     } finally {
       setSaving(false);
@@ -411,6 +571,79 @@ export const CertificateEditModal: React.FC<EditModalProps> = ({
                 </p>
               )}
             </div>
+          </div>
+
+          {/* Attachments Manager inside Edit Modal */}
+          <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-800 tabular-nums">
+                File Lampiran ({attachments.length} File ·{' '}
+                {summarizeAttachmentFormats(attachments)})
+              </span>
+              <input
+                ref={addFileInputRef}
+                id="edit-add-files-input"
+                type="file"
+                accept=".pdf,.png,application/pdf,image/png"
+                multiple
+                onChange={(e) => handleAddFiles(e.target.files)}
+                className="sr-only"
+              />
+              <label
+                htmlFor="edit-add-files-input"
+                className="cursor-pointer inline-flex items-center gap-1 rounded-lg border border-teal-200 bg-white px-2.5 py-1 text-xs font-semibold text-teal-700 hover:bg-teal-50 whitespace-nowrap"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Tambah PDF / PNG</span>
+              </label>
+            </div>
+
+            <ul className="divide-y divide-slate-200/70 rounded-lg border border-slate-200 bg-white">
+              {attachments.map((att, idx) => {
+                const label = getFileFormatLabel(att);
+                const isPng = label === 'PNG';
+                return (
+                  <li
+                    key={att.id}
+                    className="flex items-center justify-between gap-2 px-3 py-2"
+                  >
+                    <div className="flex min-w-0 items-center gap-2">
+                      {isPng ? (
+                        <ImageIcon
+                          className="h-4 w-4 shrink-0 text-emerald-600"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <FileText
+                          className="h-4 w-4 shrink-0 text-teal-600"
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span className="truncate text-xs font-medium text-slate-800">
+                        {idx + 1}. {att.fileName}
+                      </span>
+                      <span className="text-[11px] font-mono text-slate-400 whitespace-nowrap tabular-nums">
+                        · {label} · {formatFileSize(att.fileSize)}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveAttachment(att.id)}
+                      disabled={attachments.length <= 1}
+                      aria-label={`Hapus lampiran ${att.fileName}`}
+                      title={
+                        attachments.length <= 1
+                          ? 'Minimal 1 file lampiran wajib dipertahankan'
+                          : 'Hapus lampiran ini'
+                      }
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-slate-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-30"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
           </div>
 
           <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 transition-colors hover:border-teal-300">

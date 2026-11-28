@@ -16,7 +16,12 @@ import type {
   NavPage,
   SkripsiProgress,
 } from '../types/certificate';
-import { formatIndonesianDate } from '../utils/certificateLogic';
+import {
+  formatIndonesianDate,
+  getCertificateAttachments,
+  getCertificateTotalSize,
+  summarizeAttachmentFormats,
+} from '../utils/certificateLogic';
 import { DeviceStorageCard } from './DeviceStorageCard';
 import { LogoMark } from './Sidebar';
 
@@ -106,7 +111,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const recentCertificates = certificates.slice(0, 5);
   const latestCert = certificates[0];
   const totalCertificateBytes = certificates.reduce(
-    (sum, cert) => sum + cert.fileSize,
+    (sum, cert) => sum + getCertificateTotalSize(cert),
     0
   );
 
@@ -123,9 +128,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               Arsip Sertifikat Akademik Mahasiswa UPN Veteran Jakarta
             </h1>
             <p className="text-sm sm:text-base leading-relaxed text-slate-600">
-              Simpan file PDF sertifikat Anda dengan aman langsung di perangkat,
-              isi detail otomatis menggunakan analisis dokumen cerdas, dan pantau
-              kelengkapan minimal 5 sertifikat syarat wajib skripsi secara rapi.
+              Simpan file PDF maupun gambar PNG sertifikat Anda (bisa lebih dari
+              satu file per sertifikat) langsung di perangkat, isi detail
+              otomatis dengan AI, dan pantau minimal 5 sertifikat syarat wajib
+              skripsi.
             </p>
             <div className="flex flex-wrap items-center gap-3 pt-2">
               <button
@@ -158,11 +164,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <Award className="h-5 w-5" />
             </div>
             <h2 className="mt-3.5 text-sm font-semibold text-slate-900">
-              Penyimpanan Lokal PDF Besar
+              Penyimpanan Lokal PDF & PNG Besar
             </h2>
             <p className="mt-1 text-xs leading-relaxed text-slate-600">
-              Menggunakan IndexedDB sehingga dokumen PDF hingga 1 GB tersimpan
-              rapi dan tetap dapat diakses tanpa koneksi internet.
+              Menggunakan IndexedDB sehingga dokumen PDF maupun PNG hingga 1 GB
+              per file (termasuk banyak lampiran per sertifikat) tersimpan rapi
+              dan dapat diakses offline.
             </p>
           </div>
           <div className="rounded-2xl border border-slate-200 bg-white p-5">
@@ -383,41 +390,51 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
 
           <div className="mt-4 divide-y divide-slate-100">
-            {recentCertificates.map((cert) => (
-              <button
-                key={cert.id}
-                type="button"
-                onClick={() => onSelectCertificate(cert)}
-                className="flex w-full items-center justify-between gap-4 py-3.5 text-left transition-colors hover:bg-slate-50/80 rounded-lg px-2 -mx-2"
-              >
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-semibold text-slate-900">
-                    {cert.namaSertifikat}
-                  </p>
-                  <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
-                    <span className="font-medium text-teal-700">
-                      {cert.jenisSertifikat}
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <span className="inline-flex items-center gap-1 tabular-nums">
-                      <Clock className="h-3 w-3" aria-hidden="true" />
-                      {formatIndonesianDate(cert.tanggalDiperoleh)}
-                    </span>
-                    {cert.isSyaratSkripsi && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span className="font-medium text-emerald-700">
-                          Syarat Skripsi
-                        </span>
-                      </>
-                    )}
+            {recentCertificates.map((cert) => {
+              const attachments = getCertificateAttachments(cert);
+              const formats = summarizeAttachmentFormats(attachments);
+              return (
+                <button
+                  key={cert.id}
+                  type="button"
+                  onClick={() => onSelectCertificate(cert)}
+                  className="flex w-full items-center justify-between gap-4 py-3.5 text-left transition-colors hover:bg-slate-50/80 rounded-lg px-2 -mx-2"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-semibold text-slate-900">
+                      {cert.namaSertifikat}
+                    </p>
+                    <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
+                      <span className="font-medium text-teal-700">
+                        {cert.jenisSertifikat}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="inline-flex items-center gap-1 tabular-nums">
+                        <Clock className="h-3 w-3" aria-hidden="true" />
+                        {formatIndonesianDate(cert.tanggalDiperoleh)}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="tabular-nums">
+                        {attachments.length > 1
+                          ? `${attachments.length} File (${formats})`
+                          : formats}
+                      </span>
+                      {cert.isSyaratSkripsi && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-medium text-emerald-700">
+                            Syarat Skripsi
+                          </span>
+                        </>
+                      )}
+                    </div>
                   </div>
-                </div>
-                <span className="shrink-0 text-xs font-semibold text-teal-700 whitespace-nowrap">
-                  Pratinjau
-                </span>
-              </button>
-            ))}
+                  <span className="shrink-0 text-xs font-semibold text-teal-700 whitespace-nowrap">
+                    Pratinjau
+                  </span>
+                </button>
+              );
+            })}
           </div>
         </div>
       </section>

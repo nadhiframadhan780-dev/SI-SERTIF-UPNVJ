@@ -2,24 +2,33 @@ import React, { useRef, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
+  Eye,
+  FileText,
   FileUp,
+  Image as ImageIcon,
   Loader2,
+  Plus,
   Sparkles,
+  Trash2,
   UploadCloud,
   X,
 } from 'lucide-react';
 import type {
+  CertificateAttachment,
   CertificateFormValues,
   CertificateRecord,
 } from '../types/certificate';
 import {
   formatFileSize,
+  getFileFormatLabel,
+  normalizeAttachmentMimeType,
+  summarizeAttachmentFormats,
+  validateCertificateFile,
   validateCertificateForm,
-  validatePdfFile,
   type FormValidationErrors,
 } from '../utils/certificateLogic';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
-import { analyzeCertificatePdf } from '../utils/pdfService';
+import { analyzeCertificateFile } from '../utils/pdfService';
 import { DeviceStorageCard } from './DeviceStorageCard';
 import { PdfPreviewer } from './PdfPreviewer';
 import { useFeedback } from './ToastProvider';
@@ -29,6 +38,13 @@ interface AddCertificateViewProps {
   certificatesTotalBytes?: number;
   onSaveCertificate: (record: CertificateRecord) => Promise<void>;
   onSuccessNavigate: () => void;
+}
+
+function createAttachmentId(index: number): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `att-${Date.now()}-${index}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
 export const AddCertificateView: React.FC<AddCertificateViewProps> = ({
@@ -42,7 +58,10 @@ export const AddCertificateView: React.FC<AddCertificateViewProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const aiAbortRef = useRef<AbortController | null>(null);
 
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [attachments, setAttachments] = useState<CertificateAttachment[]>([]);
+  const [activeAttachmentId, setActiveAttachmentId] = useState<string | null>(
+    null
+  );
   const [isDragging, setIsDragging] = useState(false);
   const [analyzingAi, setAnalyzingAi] = useState(false);
   const [aiStatusNote, setAiStatusNote] = useState<string | null>(null);
@@ -62,28 +81,33 @@ export const AddCertificateView: React.FC<AddCertificateViewProps> = ({
     item.toLowerCase().includes(values.jenisSertifikat.trim().toLowerCase())
   );
 
-  const handleFileChosen = async (file: File | undefined) => {
-    if (!file) return;
+  const activeAttachment =
+    attachments.find((att) => att.id === activeAttachmentId) ||
+    attachments[0] ||
+    null;
 
-    const validation = validatePdfFile(file);
-    if (!validation.valid) {
-      setErrors((prev) => ({ ...prev, pdf: validation.error }));
-      showToast('error', 'File Ditolak', validation.error);
-      return;
-    }
+  const totalPendingBytes = attachments.reduce(
+    (sum, att) => sum + att.fileSize,
+    0
+  );
 
+  const runAnalysisForAttachment = async (
+    attachment: CertificateAttachment,
+    options?: { forceOverwrite?: boolean }
+  ) => {
     aiAbortRef.current?.abort();
     const abortCtrl = new AbortController();
     aiAbortRef.current = abortCtrl;
 
-    setErrors((prev) => ({ ...prev, pdf: undefined }));
-    setSelectedFile(file);
     setAnalyzingAi(true);
-    setAiStatusNote('Mengekstrak teks PDF dan menganalisis metadata...');
+    setAiStatusNote(
+      `Membaca ${attachment.fileName} (${getFileFormatLabel(attachment)}) dan menganalisis metadata...`
+    );
 
-    const analysis = await analyzeCertificatePdf(
-      file,
-      file.name,
+    const analysis = await analyzeCertificateFile(
+      attachment.blob,
+      attachment.fileName,
+      attachment.mimeType,
       abortCtrl.signal
     );
     if (aiAbortRef.current !== abortCtrl || abortCtrl.signal.aborted) return;
@@ -91,9 +115,18 @@ export const AddCertificateView: React.FC<AddCertificateViewProps> = ({
 
     setValues((prev) => ({
       ...prev,
-      namaSertifikat: analysis.namaSertifikat || prev.namaSertifikat,
-      deskripsi: analysis.deskripsi || prev.deskripsi,
+      namaSertifikat: options?.forceOverwrite
+        ? analysis.namaSertifikat || prev.namaSertifikat
+        : prev.namaSertifikat.trim()
+        ? prev.namaSertifikat
+        : analysis.namaSertifikat,
+      deskripsi: options?.forceOverwrite
+        ? analysis.deskripsi || prev.deskripsi
+        : prev.deskripsi.trim()
+        ? prev.deskripsi
+        : analysis.deskripsi,
     }));
+
     setErrors((prev) => ({
       ...prev,
       namaSertifikat: undefined,
@@ -113,20 +146,97 @@ export const AddCertificateView: React.FC<AddCertificateViewProps> = ({
       );
     } else {
       setAiStatusNote(
-        'Nama sertifikat dan deskripsi berhasil diisi otomatis. Anda dapat menyuntingnya bila perlu.'
+        `Nama sertifikat dan deskripsi berhasil diisi otomatis dari ${attachment.fileName}. Anda dapat menyuntingnya bila perlu.`
       );
       showToast(
         'success',
         'Sertifikat Berhasil Dianalisis',
-        'Nama dan deskripsi terisi otomatis dari dokumen PDF.'
+        `Nama dan deskripsi terisi otomatis dari file ${getFileFormatLabel(attachment)}.`
       );
     }
   };
 
-  const handleClearFile = () => {
+  const handleFilesChosen = async (fileList: FileList | File[] | null) => {
+    if (!fileList || fileList.length === 0) return;
+    const incoming = Array.from(fileList);
+
+    const validAttachments: CertificateAttachment[] = [];
+    const rejectedMessages: string[] = [];
+
+    incoming.forEach((file, idx) => {
+      const validation = validateCertificateFile(file);
+      if (!validation.valid) {
+        rejectedMessages.push(`${file.name}: ${validation.error}`);
+        return;
+      }
+      validAttachments.push({
+        id: createAttachmentId(idx),
+        fileName: file.name,
+        fileSize: file.size,
+        mimeType: normalizeAttachmentMimeType(file),
+        blob: file,
+      });
+    });
+
+    if (rejectedMessages.length > 0) {
+      const firstError = rejectedMessages[0];
+      setErrors((prev) => ({ ...prev, pdf: firstError }));
+      showToast('error', 'Sebagian atau Semua File Ditolak', firstError);
+    }
+
+    if (validAttachments.length === 0) {
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
+
+    const hadExistingFiles = attachments.length > 0;
+    const mergedAttachments = [...attachments, ...validAttachments];
+    setAttachments(mergedAttachments);
+    setActiveAttachmentId(validAttachments[0].id);
+    setErrors((prev) => ({ ...prev, pdf: undefined }));
+
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+
+    if (!hadExistingFiles) {
+      await runAnalysisForAttachment(validAttachments[0], {
+        forceOverwrite: true,
+      });
+    } else {
+      showToast(
+        'success',
+        `${validAttachments.length} File Ditambahkan`,
+        `Total ${mergedAttachments.length} lampiran (${summarizeAttachmentFormats(mergedAttachments)}) siap disimpan dalam sertifikat ini.`
+      );
+    }
+  };
+
+  const handleRemoveAttachment = (attachmentId: string) => {
+    const remaining = attachments.filter((att) => att.id !== attachmentId);
+    setAttachments(remaining);
+
+    if (remaining.length === 0) {
+      aiAbortRef.current?.abort();
+      setAnalyzingAi(false);
+      setActiveAttachmentId(null);
+      setAiStatusNote(null);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
+      return;
+    }
+
+    if (activeAttachmentId === attachmentId) {
+      setActiveAttachmentId(remaining[0].id);
+    }
+  };
+
+  const handleClearAllFiles = () => {
     aiAbortRef.current?.abort();
     setAnalyzingAi(false);
-    setSelectedFile(null);
+    setAttachments([]);
+    setActiveAttachmentId(null);
     setAiStatusNote(null);
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
@@ -138,7 +248,7 @@ export const AddCertificateView: React.FC<AddCertificateViewProps> = ({
 
     const validation = validateCertificateForm(values, {
       requirePdf: true,
-      hasPdf: Boolean(selectedFile),
+      hasPdf: attachments.length > 0,
     });
 
     if (Object.keys(validation).length > 0) {
@@ -151,7 +261,7 @@ export const AddCertificateView: React.FC<AddCertificateViewProps> = ({
       return;
     }
 
-    if (!selectedFile) return;
+    if (attachments.length === 0) return;
 
     setSaving(true);
     try {
@@ -161,6 +271,7 @@ export const AddCertificateView: React.FC<AddCertificateViewProps> = ({
           ? crypto.randomUUID()
           : `cert-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
+      const primary = attachments[0];
       const record: CertificateRecord = {
         id,
         namaSertifikat: values.namaSertifikat.trim(),
@@ -168,10 +279,11 @@ export const AddCertificateView: React.FC<AddCertificateViewProps> = ({
         jenisSertifikat: values.jenisSertifikat.trim(),
         tanggalDiperoleh: values.tanggalDiperoleh,
         isSyaratSkripsi: values.isSyaratSkripsi,
-        fileName: selectedFile.name,
-        fileSize: selectedFile.size,
-        mimeType: selectedFile.type || 'application/pdf',
-        pdfBlob: selectedFile,
+        fileName: primary.fileName,
+        fileSize: totalPendingBytes,
+        mimeType: primary.mimeType,
+        pdfBlob: primary.blob,
+        attachments,
         createdAt: now,
         updatedAt: now,
       };
@@ -187,7 +299,7 @@ export const AddCertificateView: React.FC<AddCertificateViewProps> = ({
           ? 'Ruang Penyimpanan Penuh'
           : 'Gagal Menyimpan Sertifikat',
         isQuotaError
-          ? 'Ruang penyimpanan browser/perangkat tidak mencukupi untuk file PDF ini. Kosongkan penyimpanan atau buat backup terlebih dahulu.'
+          ? 'Ruang penyimpanan browser/perangkat tidak mencukupi untuk file sertifikat ini. Kosongkan penyimpanan atau buat backup terlebih dahulu.'
           : 'Terjadi kendala saat menyimpan file ke IndexedDB browser.'
       );
     } finally {
@@ -202,15 +314,16 @@ export const AddCertificateView: React.FC<AddCertificateViewProps> = ({
           Tambah Sertifikat Baru
         </h1>
         <p className="mt-1 text-sm text-slate-600">
-          Unggah dokumen sertifikat berformat PDF (maksimal 1 GB).{' '}
+          Unggah dokumen sertifikat berformat PDF atau gambar PNG (bisa lebih
+          dari satu file per sertifikat, maks. 1 GB/file).{' '}
           {isOnline
             ? 'Nama dan deskripsi akan dianalisis otomatis, lalu lengkapi jenis dan tanggalnya.'
-            : 'Anda sedang menggunakan fitur offline — PDF tetap bisa diunggah, dipratinjau, dan disimpan secara lokal.'}
+            : 'Anda sedang menggunakan fitur offline — file PDF maupun PNG tetap bisa diunggah, dipratinjau, dan disimpan secara lokal.'}
         </p>
       </div>
 
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-12 items-start">
-        {/* Left: PDF Upload & Live Preview */}
+        {/* Left: Multi-file PDF & PNG Upload + Live Preview */}
         <div className="space-y-4 xl:col-span-6">
           <div
             onDragOver={(e) => {
@@ -221,8 +334,7 @@ export const AddCertificateView: React.FC<AddCertificateViewProps> = ({
             onDrop={(e) => {
               e.preventDefault();
               setIsDragging(false);
-              const file = e.dataTransfer.files?.[0];
-              void handleFileChosen(file);
+              void handleFilesChosen(e.dataTransfer.files);
             }}
             className={`rounded-2xl border-2 border-dashed p-6 text-center transition-colors ${
               isDragging
@@ -234,10 +346,11 @@ export const AddCertificateView: React.FC<AddCertificateViewProps> = ({
           >
             <input
               ref={fileInputRef}
-              id="pdf-upload-input"
+              id="certificate-upload-input"
               type="file"
-              accept=".pdf,application/pdf"
-              onChange={(e) => void handleFileChosen(e.target.files?.[0])}
+              accept=".pdf,.png,application/pdf,image/png"
+              multiple
+              onChange={(e) => void handleFilesChosen(e.target.files)}
               className="sr-only"
             />
 
@@ -245,47 +358,50 @@ export const AddCertificateView: React.FC<AddCertificateViewProps> = ({
               <UploadCloud className="h-6 w-6" />
             </div>
 
-            {selectedFile ? (
+            {attachments.length > 0 ? (
               <div className="mt-3 space-y-2">
-                <p className="text-sm font-semibold text-slate-900 break-all">
-                  {selectedFile.name}
+                <p className="text-sm font-semibold text-slate-900 tabular-nums">
+                  {attachments.length} File Lampiran Terpilih
                 </p>
                 <p className="font-mono text-xs text-slate-500 tabular-nums">
-                  {formatFileSize(selectedFile.size)} · Dokumen PDF
+                  Total {formatFileSize(totalPendingBytes)} · Format:{' '}
+                  {summarizeAttachmentFormats(attachments)}
                 </p>
                 <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
                   <label
-                    htmlFor="pdf-upload-input"
-                    className="cursor-pointer inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    htmlFor="certificate-upload-input"
+                    className="cursor-pointer inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-teal-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-teal-700"
                   >
-                    <FileUp className="h-3.5 w-3.5 text-teal-700" />
-                    <span>Ganti File PDF</span>
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>Tambah File Lain (PDF / PNG)</span>
                   </label>
                   <button
                     type="button"
-                    onClick={handleClearFile}
+                    onClick={handleClearAllFiles}
                     className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-50"
                   >
-                    <X className="h-3.5 w-3.5" />
-                    <span>Hapus File</span>
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>Hapus Semua</span>
                   </button>
                 </div>
               </div>
             ) : (
               <div className="mt-3 space-y-2">
                 <p className="text-sm font-semibold text-slate-800">
-                  Seret dan lepas file PDF sertifikat ke sini
+                  Seret dan lepas file PDF atau PNG sertifikat ke sini
                 </p>
                 <p className="text-xs text-slate-500">
-                  Hanya mendukung format PDF (.pdf) dengan ukuran maksimal 1 GB
+                  Mendukung format PDF (.pdf) dan gambar PNG (.png), bisa
+                  mengunggah lebih dari satu file untuk sertifikat yang sama
+                  (maks. 1 GB/file)
                 </p>
                 <div className="pt-2">
                   <label
-                    htmlFor="pdf-upload-input"
+                    htmlFor="certificate-upload-input"
                     className="cursor-pointer inline-flex min-h-10 items-center gap-2 rounded-xl bg-teal-600 px-4 py-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-teal-700"
                   >
                     <FileUp className="h-4 w-4" />
-                    <span>Pilih File PDF</span>
+                    <span>Pilih File PDF / PNG</span>
                   </label>
                 </div>
               </div>
@@ -299,16 +415,120 @@ export const AddCertificateView: React.FC<AddCertificateViewProps> = ({
             )}
           </div>
 
-          {selectedFile && (
+          {/* Attachment Queue List */}
+          {attachments.length > 0 && (
+            <section
+              aria-label="Daftar lampiran sertifikat"
+              className="overflow-hidden rounded-2xl border border-slate-200 bg-white"
+            >
+              <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+                <h2 className="text-xs font-bold text-slate-900 tabular-nums">
+                  Lampiran Sertifikat ({attachments.length} File)
+                </h2>
+                <span className="text-xs text-slate-500">
+                  Klik file untuk pratinjau
+                </span>
+              </div>
+              <ul className="divide-y divide-slate-100">
+                {attachments.map((att, index) => {
+                  const isActive = activeAttachment?.id === att.id;
+                  const formatLabel = getFileFormatLabel(att);
+                  const isPng = formatLabel === 'PNG';
+
+                  return (
+                    <li
+                      key={att.id}
+                      className={`flex items-center justify-between gap-3 px-4 py-2.5 transition-colors ${
+                        isActive ? 'bg-teal-50/70' : 'hover:bg-slate-50/80'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setActiveAttachmentId(att.id)}
+                        aria-label={`Pratinjau file ${att.fileName}`}
+                        className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                      >
+                        <div
+                          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
+                            isPng
+                              ? 'bg-emerald-50 text-emerald-700'
+                              : 'bg-teal-50 text-teal-700'
+                          }`}
+                        >
+                          {isPng ? (
+                            <ImageIcon className="h-4 w-4" aria-hidden="true" />
+                          ) : (
+                            <FileText className="h-4 w-4" aria-hidden="true" />
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-xs font-semibold text-slate-900">
+                            {index + 1}. {att.fileName}
+                          </p>
+                          <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[11px] text-slate-500 tabular-nums">
+                            <span className="font-semibold text-slate-700">
+                              {formatLabel}
+                            </span>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-mono">
+                              {formatFileSize(att.fileSize)}
+                            </span>
+                            {isActive && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="inline-flex items-center gap-1 font-medium text-teal-700">
+                                  <Eye className="h-3 w-3" />
+                                  Ditampilkan
+                                </span>
+                              </>
+                            )}
+                          </p>
+                        </div>
+                      </button>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void runAnalysisForAttachment(att, {
+                              forceOverwrite: true,
+                            })
+                          }
+                          disabled={analyzingAi}
+                          aria-label={`Analisis AI dari ${att.fileName}`}
+                          title="Isi otomatis nama & deskripsi dari file ini"
+                          className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-[11px] font-medium text-slate-600 transition-colors hover:border-teal-300 hover:text-teal-700 disabled:opacity-40 whitespace-nowrap"
+                        >
+                          <Sparkles className="h-3 w-3 text-teal-600" />
+                          <span className="hidden sm:inline">Ekstrak</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveAttachment(att.id)}
+                          aria-label={`Hapus file ${att.fileName}`}
+                          className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-red-50 hover:text-red-600"
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          )}
+
+          {activeAttachment && (
             <PdfPreviewer
-              pdfBlob={selectedFile}
-              fileName={selectedFile.name}
+              pdfBlob={activeAttachment.blob}
+              fileName={activeAttachment.fileName}
+              mimeType={activeAttachment.mimeType}
               maxHeightClass="max-h-[480px]"
             />
           )}
 
           <DeviceStorageCard
-            certificatesTotalBytes={certificatesTotalBytes}
+            certificatesTotalBytes={certificatesTotalBytes + totalPendingBytes}
             variant="compact"
           />
         </div>
@@ -555,7 +775,13 @@ export const AddCertificateView: React.FC<AddCertificateViewProps> = ({
               className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-emerald-600 px-6 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-emerald-700 disabled:opacity-60 whitespace-nowrap"
             >
               <CheckCircle2 className="h-4.5 w-4.5" />
-              <span>{saving ? 'Menyimpan...' : 'Simpan Sertifikat'}</span>
+              <span>
+                {saving
+                  ? 'Menyimpan...'
+                  : attachments.length > 1
+                  ? `Simpan Sertifikat (${attachments.length} File)`
+                  : 'Simpan Sertifikat'}
+              </span>
             </button>
           </div>
         </form>

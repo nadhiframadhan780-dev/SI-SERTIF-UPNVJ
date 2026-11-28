@@ -2,7 +2,7 @@ import { formatTitleFromFilename } from './certificateLogic';
 
 export const OFFLINE_NOTICE_TITLE = 'Anda sedang menggunakan fitur offline';
 export const OFFLINE_NOTICE_DESCRIPTION =
-  'Koneksi internet terputus atau kuota habis. Arsip PDF, pratinjau dokumen, tambah/sunting sertifikat, Syarat Skripsi, dan Backup .upnvjdats tetap aktif secara lokal.';
+  'Koneksi internet terputus atau kuota habis. Arsip PDF & PNG, pratinjau dokumen, tambah/sunting sertifikat, Syarat Skripsi, dan Backup .upnvjdats tetap aktif secara lokal.';
 
 export interface OfflineDraftResult {
   namaSertifikat: string;
@@ -43,7 +43,10 @@ export function extractOfflineCertificateDraft(
     };
   }
 
-  const baseNameNoExt = fileName.replace(/\.pdf$/i, '').replace(/[_-]+/g, ' ').trim();
+  const baseNameNoExt = fileName
+    .replace(/\.(pdf|png)$/i, '')
+    .replace(/[_-]+/g, ' ')
+    .trim();
   const isGenericName =
     !baseNameNoExt || GENERIC_FILENAME_PATTERN.test(baseNameNoExt);
 

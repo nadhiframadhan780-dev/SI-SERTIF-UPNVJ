@@ -1,8 +1,13 @@
 import type {
   BackupFilePayload,
+  CertificateAttachment,
   CertificateRecord,
 } from '../types/certificate';
-import { validateBackupPayload } from './certificateLogic';
+import {
+  getCertificateAttachments,
+  getCertificateTotalSize,
+  validateBackupPayload,
+} from './certificateLogic';
 
 export const UPNVJDATS_EXTENSION = '.upnvjdats';
 export const UPNVJDATS_MAGIC = new Uint8Array([
@@ -10,10 +15,12 @@ export const UPNVJDATS_MAGIC = new Uint8Array([
 ]); // "UPNVJDTS"
 const ARCHIVE_VERSION_V1 = 1;
 const ARCHIVE_VERSION_V2 = 2;
+const ARCHIVE_VERSION_V3 = 3;
 const HEADER_SIZE_V1 = 18; // 8 magic + 1 version + 1 flag + 4 crc32 + 4 uncompressedLength
 const HEADER_SIZE_V2 = 16; // 8 magic + 1 version + 1 flags + 2 reserved + 4 recordCount
 const V2_RECORD_META_HEADER = 4; // uint32 metaLen
 const V2_RECORD_PDF_HEADER = 12; // uint64 pdfLen + uint32 pdfCrc32
+const V3_ATTACHMENT_COUNT_HEADER = 4; // uint32 attachmentCount
 const FLAG_RAW = 0;
 const FLAG_GZIP = 1;
 const CRC_CHUNK_BYTES = 4 * 1024 * 1024; // 4 MB streaming chunks
@@ -137,17 +144,25 @@ export async function createUpnvjdatsBlob(
 }
 
 /**
- * Streaming v2 binary container: stores metadata separately from raw PDF Blobs so
- * multi-hundred MB / 1 GB archives never hit V8's string limit or inflate by 33% base64.
+ * Streaming v2/v3 binary container: stores metadata separately from raw PDF/PNG Blobs so
+ * multi-hundred MB / 1 GB multi-file archives never hit V8's string limit or inflate by 33% base64.
+ * Uses v3 when any record has multiple attachments (PDF + PNG, etc.), or v2 for single-file records.
  */
 export async function createUpnvjdatsBlobFromRecords(
   records: CertificateRecord[]
 ): Promise<Blob> {
+  const hasMultiAttachment = records.some(
+    (r) => getCertificateAttachments(r).length > 1
+  );
+  const targetVersion = hasMultiAttachment
+    ? ARCHIVE_VERSION_V3
+    : ARCHIVE_VERSION_V2;
+
   const encoder = new TextEncoder();
   const header = new Uint8Array(HEADER_SIZE_V2);
   header.set(UPNVJDATS_MAGIC, 0);
   const headerView = new DataView(header.buffer);
-  headerView.setUint8(8, ARCHIVE_VERSION_V2);
+  headerView.setUint8(8, targetVersion);
   headerView.setUint8(9, 0);
   headerView.setUint16(10, 0, false);
   headerView.setUint32(12, records.length, false);
@@ -155,6 +170,10 @@ export async function createUpnvjdatsBlobFromRecords(
   const parts: BlobPart[] = [toArrayBuffer(header)];
 
   for (const cert of records) {
+    const attachments = getCertificateAttachments(cert);
+    const primary = attachments[0];
+    const totalSize = getCertificateTotalSize(cert);
+
     const metadata = {
       id: cert.id,
       namaSertifikat: cert.namaSertifikat,
@@ -162,9 +181,19 @@ export async function createUpnvjdatsBlobFromRecords(
       jenisSertifikat: cert.jenisSertifikat,
       tanggalDiperoleh: cert.tanggalDiperoleh,
       isSyaratSkripsi: Boolean(cert.isSyaratSkripsi),
-      fileName: cert.fileName || 'sertifikat.pdf',
-      fileSize: cert.fileSize || cert.pdfBlob.size,
-      mimeType: cert.mimeType || 'application/pdf',
+      fileName: primary.fileName || 'sertifikat.pdf',
+      fileSize: totalSize,
+      mimeType: primary.mimeType || 'application/pdf',
+      ...(targetVersion === ARCHIVE_VERSION_V3
+        ? {
+            attachmentsMeta: attachments.map((att) => ({
+              id: att.id,
+              fileName: att.fileName,
+              fileSize: att.fileSize || att.blob.size,
+              mimeType: att.mimeType || 'application/pdf',
+            })),
+          }
+        : {}),
       createdAt: cert.createdAt,
       updatedAt: cert.updatedAt,
     };
@@ -172,19 +201,24 @@ export async function createUpnvjdatsBlobFromRecords(
     const metaLenBuf = new Uint8Array(V2_RECORD_META_HEADER);
     new DataView(metaLenBuf.buffer).setUint32(0, metaBytes.byteLength, false);
 
-    const pdfLen = cert.pdfBlob.size;
-    const pdfCrc = await computeBlobCrc32(cert.pdfBlob);
-    const pdfHeaderBuf = new Uint8Array(V2_RECORD_PDF_HEADER);
-    const pdfHeaderView = new DataView(pdfHeaderBuf.buffer);
-    pdfHeaderView.setBigUint64(0, BigInt(pdfLen), false);
-    pdfHeaderView.setUint32(8, pdfCrc, false);
+    parts.push(toArrayBuffer(metaLenBuf), toArrayBuffer(metaBytes));
 
-    parts.push(
-      toArrayBuffer(metaLenBuf),
-      toArrayBuffer(metaBytes),
-      toArrayBuffer(pdfHeaderBuf),
-      cert.pdfBlob
-    );
+    if (targetVersion === ARCHIVE_VERSION_V3) {
+      const attCountBuf = new Uint8Array(V3_ATTACHMENT_COUNT_HEADER);
+      new DataView(attCountBuf.buffer).setUint32(0, attachments.length, false);
+      parts.push(toArrayBuffer(attCountBuf));
+    }
+
+    for (const att of attachments) {
+      const blobLen = att.blob.size;
+      const blobCrc = await computeBlobCrc32(att.blob);
+      const blobHeaderBuf = new Uint8Array(V2_RECORD_PDF_HEADER);
+      const blobHeaderView = new DataView(blobHeaderBuf.buffer);
+      blobHeaderView.setBigUint64(0, BigInt(blobLen), false);
+      blobHeaderView.setUint32(8, blobCrc, false);
+
+      parts.push(toArrayBuffer(blobHeaderBuf), att.blob);
+    }
   }
 
   return new Blob(parts, { type: 'application/octet-stream' });
@@ -194,7 +228,7 @@ export interface DecodeBackupResult {
   valid: boolean;
   payload?: BackupFilePayload;
   records?: CertificateRecord[];
-  format?: 'upnvjdats-v2' | 'upnvjdats' | 'json-legacy';
+  format?: 'upnvjdats-v3' | 'upnvjdats-v2' | 'upnvjdats' | 'json-legacy';
   error?: string;
 }
 
@@ -306,6 +340,8 @@ async function decodeV2ArchiveBlob(file: Blob): Promise<DecodeBackupResult> {
       };
     }
 
+    const fileName = meta.fileName || 'sertifikat.pdf';
+    const fileSize = meta.fileSize || pdfBlob.size;
     records.push({
       id: meta.id,
       namaSertifikat: meta.namaSertifikat,
@@ -314,10 +350,19 @@ async function decodeV2ArchiveBlob(file: Blob): Promise<DecodeBackupResult> {
       tanggalDiperoleh:
         meta.tanggalDiperoleh || new Date().toISOString().slice(0, 10),
       isSyaratSkripsi: Boolean(meta.isSyaratSkripsi),
-      fileName: meta.fileName || 'sertifikat.pdf',
-      fileSize: meta.fileSize || pdfBlob.size,
+      fileName,
+      fileSize,
       mimeType,
       pdfBlob,
+      attachments: [
+        {
+          id: `${meta.id}-file-0`,
+          fileName,
+          fileSize,
+          mimeType,
+          blob: pdfBlob,
+        },
+      ],
       createdAt: meta.createdAt || new Date().toISOString(),
       updatedAt: meta.updatedAt || new Date().toISOString(),
     });
@@ -327,6 +372,190 @@ async function decodeV2ArchiveBlob(file: Blob): Promise<DecodeBackupResult> {
     valid: true,
     records,
     format: 'upnvjdats-v2',
+  };
+}
+
+interface V3RecordMetadata extends Partial<CertificateRecord> {
+  attachmentsMeta?: Array<{
+    id?: string;
+    fileName?: string;
+    fileSize?: number;
+    mimeType?: string;
+  }>;
+}
+
+async function decodeV3ArchiveBlob(file: Blob): Promise<DecodeBackupResult> {
+  if (file.size < HEADER_SIZE_V2) {
+    return {
+      valid: false,
+      error: 'Header file .upnvjdats tidak lengkap atau rusak.',
+    };
+  }
+
+  const headerBytes = new Uint8Array(
+    await file.slice(0, HEADER_SIZE_V2).arrayBuffer()
+  );
+  const headerView = new DataView(
+    headerBytes.buffer,
+    headerBytes.byteOffset,
+    headerBytes.byteLength
+  );
+  const recordCount = headerView.getUint32(12, false);
+  let offset = HEADER_SIZE_V2;
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  const records: CertificateRecord[] = [];
+
+  for (let i = 0; i < recordCount; i++) {
+    if (offset + V2_RECORD_META_HEADER > file.size) {
+      return {
+        valid: false,
+        error: 'File .upnvjdats terpotong saat membaca metadata sertifikat.',
+      };
+    }
+
+    const metaLenBuf = await file
+      .slice(offset, offset + V2_RECORD_META_HEADER)
+      .arrayBuffer();
+    const metaLen = new DataView(metaLenBuf).getUint32(0, false);
+    offset += V2_RECORD_META_HEADER;
+
+    if (metaLen <= 0 || metaLen > 1024 * 1024 || offset + metaLen > file.size) {
+      return {
+        valid: false,
+        error: 'Metadata di dalam file .upnvjdats rusak atau tidak valid.',
+      };
+    }
+
+    const metaBuf = await file.slice(offset, offset + metaLen).arrayBuffer();
+    offset += metaLen;
+
+    let meta: V3RecordMetadata;
+    try {
+      meta = JSON.parse(
+        decoder.decode(new Uint8Array(metaBuf))
+      ) as V3RecordMetadata;
+    } catch {
+      return {
+        valid: false,
+        error: 'Isi metadata sertifikat di file .upnvjdats tidak dapat dibaca.',
+      };
+    }
+
+    if (
+      typeof meta.id !== 'string' ||
+      typeof meta.namaSertifikat !== 'string'
+    ) {
+      return {
+        valid: false,
+        error: 'Struktur sertifikat di dalam file .upnvjdats tidak lengkap.',
+      };
+    }
+
+    if (offset + V3_ATTACHMENT_COUNT_HEADER > file.size) {
+      return {
+        valid: false,
+        error: 'File .upnvjdats terpotong sebelum jumlah lampiran sertifikat.',
+      };
+    }
+
+    const attCountBuf = await file
+      .slice(offset, offset + V3_ATTACHMENT_COUNT_HEADER)
+      .arrayBuffer();
+    const attachmentCount = new DataView(attCountBuf).getUint32(0, false);
+    offset += V3_ATTACHMENT_COUNT_HEADER;
+
+    if (attachmentCount <= 0 || attachmentCount > 500) {
+      return {
+        valid: false,
+        error: 'Jumlah lampiran sertifikat di file .upnvjdats tidak valid.',
+      };
+    }
+
+    const attachments: CertificateAttachment[] = [];
+    for (let j = 0; j < attachmentCount; j++) {
+      if (offset + V2_RECORD_PDF_HEADER > file.size) {
+        return {
+          valid: false,
+          error: 'File .upnvjdats terpotong sebelum data file lampiran.',
+        };
+      }
+
+      const blobHeaderBuf = await file
+        .slice(offset, offset + V2_RECORD_PDF_HEADER)
+        .arrayBuffer();
+      const blobHeaderView = new DataView(blobHeaderBuf);
+      const blobLenBig = blobHeaderView.getBigUint64(0, false);
+      const expectedCrc = blobHeaderView.getUint32(8, false);
+      offset += V2_RECORD_PDF_HEADER;
+
+      const blobLen = Number(blobLenBig);
+      if (
+        !Number.isSafeInteger(blobLen) ||
+        blobLen < 0 ||
+        offset + blobLen > file.size
+      ) {
+        return {
+          valid: false,
+          error:
+            'File .upnvjdats rusak atau terpotong saat transfer. Unduh ulang file backup dari perangkat asal.',
+        };
+      }
+
+      const attMeta = meta.attachmentsMeta?.[j];
+      const mimeType =
+        attMeta?.mimeType ||
+        (j === 0 ? meta.mimeType : undefined) ||
+        'application/pdf';
+      const attBlob = file.slice(offset, offset + blobLen, mimeType);
+      offset += blobLen;
+
+      const actualCrc = await computeBlobCrc32(attBlob);
+      if (actualCrc !== expectedCrc) {
+        return {
+          valid: false,
+          error:
+            'Pemeriksaan integritas file .upnvjdats gagal (data lampiran rusak atau tidak utuh).',
+        };
+      }
+
+      const fallbackExt = mimeType === 'image/png' ? 'png' : 'pdf';
+      attachments.push({
+        id: attMeta?.id || `${meta.id}-file-${j}`,
+        fileName:
+          attMeta?.fileName ||
+          (j === 0 ? meta.fileName : undefined) ||
+          `sertifikat-${j + 1}.${fallbackExt}`,
+        fileSize: attMeta?.fileSize || attBlob.size,
+        mimeType,
+        blob: attBlob,
+      });
+    }
+
+    const primary = attachments[0];
+    const totalSize = attachments.reduce((sum, a) => sum + a.fileSize, 0);
+
+    records.push({
+      id: meta.id,
+      namaSertifikat: meta.namaSertifikat,
+      deskripsi: meta.deskripsi || '',
+      jenisSertifikat: meta.jenisSertifikat || 'Lainnya',
+      tanggalDiperoleh:
+        meta.tanggalDiperoleh || new Date().toISOString().slice(0, 10),
+      isSyaratSkripsi: Boolean(meta.isSyaratSkripsi),
+      fileName: primary.fileName,
+      fileSize: totalSize,
+      mimeType: primary.mimeType,
+      pdfBlob: primary.blob,
+      attachments,
+      createdAt: meta.createdAt || new Date().toISOString(),
+      updatedAt: meta.updatedAt || new Date().toISOString(),
+    });
+  }
+
+  return {
+    valid: true,
+    records,
+    format: 'upnvjdats-v3',
   };
 }
 
@@ -350,6 +579,9 @@ export async function decodeUpnvjdatsBytes(
     }
 
     const formatVersion = rawBytes[8];
+    if (formatVersion === ARCHIVE_VERSION_V3) {
+      return decodeV3ArchiveBlob(new Blob([toArrayBuffer(rawBytes)]));
+    }
     if (formatVersion === ARCHIVE_VERSION_V2) {
       return decodeV2ArchiveBlob(new Blob([toArrayBuffer(rawBytes)]));
     }
@@ -499,9 +731,14 @@ export async function readBackupFile(file: Blob): Promise<DecodeBackupResult> {
     await file.slice(0, Math.min(16, file.size)).arrayBuffer()
   );
 
-  // Stream v2 directly using Blob slices so 1 GB backups use minimal RAM
-  if (hasMagicHeader(head) && head.length >= 9 && head[8] === ARCHIVE_VERSION_V2) {
-    return decodeV2ArchiveBlob(file);
+  // Stream v2/v3 directly using Blob slices so 1 GB backups use minimal RAM
+  if (hasMagicHeader(head) && head.length >= 9) {
+    if (head[8] === ARCHIVE_VERSION_V3) {
+      return decodeV3ArchiveBlob(file);
+    }
+    if (head[8] === ARCHIVE_VERSION_V2) {
+      return decodeV2ArchiveBlob(file);
+    }
   }
 
   const buffer = await file.arrayBuffer();

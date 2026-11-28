@@ -1,6 +1,7 @@
 import type {
   BackupFilePayload,
   CategoryStat,
+  CertificateAttachment,
   CertificateFormValues,
   CertificateRecord,
   FilterCriteria,
@@ -8,6 +9,7 @@ import type {
 } from '../types/certificate';
 
 export const MAX_PDF_SIZE_BYTES = 1024 * 1024 * 1024; // 1 GB
+export const MAX_FILE_SIZE_BYTES = MAX_PDF_SIZE_BYTES;
 export const SKRIPSI_TARGET_COUNT = 5;
 
 export const DEFAULT_JENIS_SUGGESTIONS: string[] = [
@@ -35,6 +37,93 @@ const CATEGORY_PALETTE = [
 export interface PdfValidationResult {
   valid: boolean;
   error?: string;
+}
+
+export function isPngAttachment(file: {
+  name?: string;
+  fileName?: string;
+  type?: string;
+  mimeType?: string;
+}): boolean {
+  const name = (file.fileName || file.name || '').toLowerCase();
+  const mime = (file.mimeType || file.type || '').toLowerCase();
+  return mime === 'image/png' || name.endsWith('.png');
+}
+
+export function getFileFormatLabel(file: {
+  name?: string;
+  fileName?: string;
+  type?: string;
+  mimeType?: string;
+}): 'PDF' | 'PNG' {
+  return isPngAttachment(file) ? 'PNG' : 'PDF';
+}
+
+export function normalizeAttachmentMimeType(file: {
+  name?: string;
+  fileName?: string;
+  type?: string;
+  mimeType?: string;
+}): string {
+  const mime = (file.mimeType || file.type || '').trim().toLowerCase();
+  if (mime === 'image/png') return 'image/png';
+  if (mime === 'application/pdf' || mime === 'application/x-pdf') {
+    return 'application/pdf';
+  }
+  return isPngAttachment(file) ? 'image/png' : 'application/pdf';
+}
+
+export function validateCertificateFile(file: {
+  name: string;
+  type: string;
+  size: number;
+}): PdfValidationResult {
+  const lowerName = file.name.toLowerCase();
+  const hasPdfExtension = lowerName.endsWith('.pdf');
+  const hasPngExtension = lowerName.endsWith('.png');
+  const hasPdfMime =
+    file.type === 'application/pdf' || file.type === 'application/x-pdf';
+  const hasPngMime = file.type === 'image/png';
+
+  if (!hasPdfExtension && !hasPngExtension) {
+    return {
+      valid: false,
+      error:
+        'Format file tidak didukung. Hanya file PDF (.pdf) atau gambar PNG (.png) yang diperbolehkan.',
+    };
+  }
+
+  if (hasPdfExtension && file.type && !hasPdfMime) {
+    return {
+      valid: false,
+      error: `Tipe file "${file.type}" ditolak. Pastikan file yang diunggah adalah dokumen PDF asli.`,
+    };
+  }
+
+  if (hasPngExtension && file.type && !hasPngMime) {
+    return {
+      valid: false,
+      error: `Tipe file "${file.type}" ditolak. Pastikan file yang diunggah adalah gambar PNG asli.`,
+    };
+  }
+
+  if (file.size <= 0) {
+    return {
+      valid: false,
+      error:
+        'File sertifikat kosong atau rusak. Silakan pilih file PDF atau PNG yang valid.',
+    };
+  }
+
+  if (file.size > MAX_FILE_SIZE_BYTES) {
+    return {
+      valid: false,
+      error:
+        'Ukuran file melebihi batas maksimal 1 GB. Kompres file Anda terlebih dahulu.',
+    };
+  }
+
+  return { valid: true };
 }
 
 export function validatePdfFile(file: {
@@ -80,7 +169,7 @@ export function validatePdfFile(file: {
 }
 
 export function formatTitleFromFilename(fileName: string): string {
-  const withoutExt = fileName.replace(/\.pdf$/i, '');
+  const withoutExt = fileName.replace(/\.(pdf|png)$/i, '');
   const cleaned = withoutExt
     .replace(/[_-]+/g, ' ')
     .replace(/\s+/g, ' ')
@@ -101,6 +190,55 @@ export function formatTitleFromFilename(fileName: string): string {
     .join(' ');
 }
 
+export function getCertificateAttachments(
+  cert: Pick<
+    CertificateRecord,
+    'id' | 'fileName' | 'fileSize' | 'mimeType' | 'pdfBlob' | 'attachments'
+  >
+): CertificateAttachment[] {
+  if (cert.attachments && cert.attachments.length > 0) {
+    return cert.attachments;
+  }
+  const mimeType = normalizeAttachmentMimeType({
+    fileName: cert.fileName,
+    mimeType: cert.mimeType,
+  });
+  return [
+    {
+      id: `${cert.id}-file-0`,
+      fileName: cert.fileName || (mimeType === 'image/png' ? 'sertifikat.png' : 'sertifikat.pdf'),
+      fileSize: cert.fileSize || cert.pdfBlob.size,
+      mimeType,
+      blob: cert.pdfBlob,
+    },
+  ];
+}
+
+export function getCertificateTotalSize(
+  cert: Pick<CertificateRecord, 'fileSize' | 'pdfBlob' | 'attachments'>
+): number {
+  if (cert.attachments && cert.attachments.length > 0) {
+    return cert.attachments.reduce(
+      (sum, item) => sum + (item.fileSize || item.blob.size),
+      0
+    );
+  }
+  return cert.fileSize || cert.pdfBlob.size;
+}
+
+export function summarizeAttachmentFormats(
+  attachments: Array<{ fileName?: string; mimeType?: string }>
+): string {
+  const formats: string[] = [];
+  for (const att of attachments) {
+    const label = getFileFormatLabel(att);
+    if (!formats.includes(label)) {
+      formats.push(label);
+    }
+  }
+  return formats.length > 0 ? formats.join(', ') : 'PDF';
+}
+
 export type FormValidationErrors = Partial<
   Record<keyof CertificateFormValues | 'pdf', string>
 >;
@@ -112,7 +250,7 @@ export function validateCertificateForm(
   const errors: FormValidationErrors = {};
 
   if (options.requirePdf && !options.hasPdf) {
-    errors.pdf = 'File sertifikat PDF wajib diunggah.';
+    errors.pdf = 'Minimal 1 file sertifikat (PDF atau PNG) wajib diunggah.';
   }
 
   const nama = values.namaSertifikat.trim();
@@ -196,11 +334,15 @@ export function filterAndSortCertificates(
 
   const filtered = certificates.filter((cert) => {
     if (query) {
+      const attachmentNames = cert.attachments
+        ? cert.attachments.map((a) => a.fileName)
+        : [];
       const haystack = [
         cert.namaSertifikat,
         cert.deskripsi,
         cert.jenisSertifikat,
         cert.fileName,
+        ...attachmentNames,
       ]
         .join(' ')
         .toLowerCase();

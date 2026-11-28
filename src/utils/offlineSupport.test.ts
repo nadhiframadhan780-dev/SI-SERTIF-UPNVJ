@@ -31,7 +31,7 @@ test('extractOfflineCertificateDraft improves generic filenames from extracted P
   assert.match(result.namaSertifikat, /SERTIFIKAT PESERTA/);
 });
 
-test('extractOfflineCertificateDraft falls back cleanly when PDF has no selectable text', () => {
+test('extractOfflineCertificateDraft falls back cleanly when PDF or PNG has no selectable text', () => {
   const result = extractOfflineCertificateDraft(
     '',
     'pelatihan_devops_UPNVJ.pdf'
@@ -40,4 +40,8 @@ test('extractOfflineCertificateDraft falls back cleanly when PDF has no selectab
   assert.equal(result.usedPdfText, false);
   assert.equal(result.namaSertifikat, 'Pelatihan Devops UPNVJ');
   assert.equal(result.deskripsi, '');
+
+  const pngResult = extractOfflineCertificateDraft('', 'seminar_akuntansi_UPNVJ.png');
+  assert.equal(pngResult.usedPdfText, false);
+  assert.equal(pngResult.namaSertifikat, 'Seminar Akuntansi UPNVJ');
 });

@@ -83,8 +83,8 @@ export async function extractCertificateFromPayload(
     }
 
     const contextText = extractedText
-      ? `Teks PDF sertifikat (file: "${fileName}"):\n${extractedText.slice(0, 4500)}`
-      : `Sertifikat hasil pindai (gambar halaman 1 terlampir, file: "${fileName}"). Baca teks di gambar dengan cermat.`;
+      ? `Teks sertifikat (file: "${fileName}"):\n${extractedText.slice(0, 4500)}`
+      : `Gambar sertifikat terlampir (file: "${fileName}"). Baca teks pada gambar sertifikat dengan cermat.`;
 
     parts.push({ text: contextText });
 

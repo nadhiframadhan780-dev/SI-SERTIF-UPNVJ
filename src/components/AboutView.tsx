@@ -13,8 +13,8 @@ export const AboutView: React.FC = () => {
   const features = [
     {
       Icon: FileSearch,
-      title: 'Pratinjau PDF & Pengisian Otomatis',
-      desc: 'Tampilkan dokumen PDF layaknya kertas sertifikat dengan fitur zoom dan navigasi halaman. Judul dan deskripsi otomatis diekstrak dari isi PDF.',
+      title: 'Pratinjau PDF & PNG + Pengisian Otomatis',
+      desc: 'Tampilkan dokumen PDF maupun gambar PNG lengkap dengan fitur zoom, navigasi multi-lampiran, serta ekstraksi judul dan deskripsi otomatis.',
     },
     {
       Icon: GraduationCap,
@@ -24,7 +24,7 @@ export const AboutView: React.FC = () => {
     {
       Icon: Database,
       title: 'Penyimpanan IndexedDB & Backup',
-      desc: 'File PDF berukuran besar hingga 1 GB tersimpan lokal di browser, lengkap dengan fitur ekspor dan restore file cadangan.',
+      desc: 'File PDF maupun PNG hingga 1 GB per file (bisa banyak file dalam satu sertifikat) tersimpan lokal, lengkap dengan ekspor/restore .upnvjdats.',
     },
     {
       Icon: Smartphone,
@@ -36,13 +36,13 @@ export const AboutView: React.FC = () => {
   const steps = [
     {
       number: '01',
-      title: 'Unggah Sertifikat PDF',
-      desc: 'Masuk ke menu Tambah Sertifikat, seret atau pilih file PDF sertifikat Anda (maksimal 1 GB).',
+      title: 'Unggah Sertifikat (PDF / PNG)',
+      desc: 'Masuk ke menu Tambah Sertifikat, unggah satu atau lebih file PDF maupun PNG untuk satu sertifikat (maksimal 1 GB per file).',
     },
     {
       number: '02',
       title: 'Periksa Hasil Otomatis & Lengkapi Jenis',
-      desc: 'Nama dan deskripsi akan terisi otomatis dari PDF. Tentukan jenis sertifikat dan tanggal diperoleh sesuai dokumen.',
+      desc: 'Nama dan deskripsi akan terisi otomatis dari file PDF/PNG. Tentukan jenis sertifikat dan tanggal diperoleh sesuai dokumen.',
     },
     {
       number: '03',

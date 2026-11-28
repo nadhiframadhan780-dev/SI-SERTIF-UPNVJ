@@ -13,6 +13,14 @@ export type ViewMode = 'card' | 'table';
 
 export type SkripsiFilter = 'all' | 'skripsi' | 'non-skripsi';
 
+export interface CertificateAttachment {
+  id: string;
+  fileName: string;
+  fileSize: number;
+  mimeType: string;
+  blob: Blob;
+}
+
 export interface CertificateRecord {
   id: string;
   namaSertifikat: string;
@@ -24,6 +32,7 @@ export interface CertificateRecord {
   fileSize: number;
   mimeType: string;
   pdfBlob: Blob;
+  attachments?: CertificateAttachment[];
   createdAt: string; // ISO timestamp
   updatedAt: string; // ISO timestamp
 }
@@ -59,6 +68,14 @@ export interface CategoryStat {
   color: string;
 }
 
+export interface SerializedCertificateAttachment {
+  id: string;
+  fileName: string;
+  fileSize: number;
+  mimeType: string;
+  dataBase64: string;
+}
+
 export interface SerializedCertificateBackup {
   id: string;
   namaSertifikat: string;
@@ -70,6 +87,7 @@ export interface SerializedCertificateBackup {
   fileSize: number;
   mimeType: string;
   pdfBase64: string;
+  attachments?: SerializedCertificateAttachment[];
   createdAt: string;
   updatedAt: string;
 }
