@@ -13,7 +13,10 @@ export const PWAInstallButton: React.FC<{ compact?: boolean }> = ({
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
 
-  if (isInstalled) {
+  if (
+    isInstalled ||
+    (typeof window !== 'undefined' && window.electronPlatform?.isDesktopApp)
+  ) {
     return null;
   }
 

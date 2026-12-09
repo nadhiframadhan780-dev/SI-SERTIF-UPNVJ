@@ -325,6 +325,20 @@ export async function analyzeCertificateFile(
     }
 
     if (!response.ok) {
+      const offlineDraft = extractOfflineCertificateDraft(
+        lastExtractedText,
+        fileName
+      );
+      if (offlineDraft.usedPdfText) {
+        return {
+          namaSertifikat: offlineDraft.namaSertifikat,
+          deskripsi: offlineDraft.deskripsi,
+          isFallback: true,
+          message:
+            'Nama dan ringkasan diisi otomatis secara lokal dari teks dokumen PDF.',
+        };
+      }
+
       const errData = (await response.json().catch(() => ({}))) as {
         error?: string;
       };

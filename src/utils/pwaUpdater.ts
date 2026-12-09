@@ -4,7 +4,13 @@ let triggerSwUpdate: ((reloadPage?: boolean) => Promise<void>) | null = null;
 let initialized = false;
 
 export function initPwaUpdater(onNeedRefresh: () => void): void {
-  if (initialized || typeof window === 'undefined') return;
+  if (
+    initialized ||
+    typeof window === 'undefined' ||
+    window.electronPlatform?.isDesktopApp
+  ) {
+    return;
+  }
   initialized = true;
 
   triggerSwUpdate = registerSW({

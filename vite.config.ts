@@ -5,7 +5,7 @@ import fs from 'fs';
 import path from 'path';
 import { defineConfig, type Plugin } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
-import { APP_RELEASES, APP_VERSION } from './src/data/changelog';
+import { APP_RELEASES, APP_VERSION } from './src/data/changelog.ts';
 
 function runGit(command: string): string {
   try {
@@ -22,7 +22,7 @@ function collectBuildMetadata() {
   let version = APP_VERSION;
   try {
     const pkg = JSON.parse(
-      fs.readFileSync(path.resolve(__dirname, 'package.json'), 'utf8')
+      fs.readFileSync(path.resolve(import.meta.dirname, 'package.json'), 'utf8')
     ) as { version?: string };
     if (pkg.version && pkg.version !== '0.0.0') {
       version = pkg.version;
@@ -114,6 +114,17 @@ export default defineConfig(() => {
   process.env.VITE_APP_BUILD_INFO = JSON.stringify(buildInfo);
 
   return {
+    build: {
+      chunkSizeWarningLimit: 1200,
+      rolldownOptions: {
+        output: {
+          manualChunks(id) {
+            if (id.includes('pdfjs-dist')) return 'pdfjs';
+            if (id.includes('node_modules')) return 'vendor';
+          },
+        },
+      },
+    },
     plugins: [
       react(),
       tailwindcss(),
@@ -165,6 +176,7 @@ export default defineConfig(() => {
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,mjs,woff,woff2}'],
+          globIgnores: ['assets/aistudio/**'],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           cleanupOutdatedCaches: true,
           navigateFallback: 'index.html',
@@ -212,7 +224,7 @@ export default defineConfig(() => {
     ],
     resolve: {
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': path.resolve(import.meta.dirname, '.'),
       },
     },
     server: {

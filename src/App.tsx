@@ -1,5 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Menu, PlusCircle, RefreshCw, Sparkles } from 'lucide-react';
+import {
+  Maximize2,
+  Menu,
+  Minimize2,
+  PlusCircle,
+  Power,
+  RefreshCw,
+  Sparkles,
+} from 'lucide-react';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import {
   OFFLINE_NOTICE_DESCRIPTION,
@@ -152,12 +160,26 @@ function MainAppContent() {
     null
   );
 
+  const isDesktopApp =
+    typeof window !== 'undefined' &&
+    Boolean(window.electronPlatform?.isDesktopApp);
+  const [isDesktopFullscreen, setIsDesktopFullscreen] = useState(true);
+
   const hasPendingUpdate = useMemo(
     () =>
-      swHasUpdate ||
-      hasNewerServerBuild(localBuildInfo.buildId, remoteBuildInfo),
-    [swHasUpdate, localBuildInfo.buildId, remoteBuildInfo]
+      !isDesktopApp &&
+      (swHasUpdate ||
+        hasNewerServerBuild(localBuildInfo.buildId, remoteBuildInfo)),
+    [isDesktopApp, swHasUpdate, localBuildInfo.buildId, remoteBuildInfo]
   );
+
+  useEffect(() => {
+    if (!isDesktopApp || !window.electronPlatform?.isFullscreen) return;
+    window.electronPlatform
+      .isFullscreen()
+      .then((state) => setIsDesktopFullscreen(Boolean(state)))
+      .catch(() => {});
+  }, [isDesktopApp]);
 
   const checkForUpdates = useCallback(
     async (manual = false): Promise<boolean> => {
@@ -286,6 +308,14 @@ function MainAppContent() {
     window.addEventListener('focus', onFocusOrVisible);
     document.addEventListener('visibilitychange', onFocusOrVisible);
 
+    if (isDesktopApp) {
+      return () => {
+        window.clearInterval(intervalId);
+        window.removeEventListener('focus', onFocusOrVisible);
+        document.removeEventListener('visibilitychange', onFocusOrVisible);
+      };
+    }
+
     initPwaUpdater(() => setSwHasUpdate(true));
 
     let cleanupSw: (() => void) | undefined;
@@ -321,7 +351,7 @@ function MainAppContent() {
       document.removeEventListener('visibilitychange', onFocusOrVisible);
       cleanupSw?.();
     };
-  }, [checkForUpdates]);
+  }, [checkForUpdates, isDesktopApp]);
 
   const refreshCertificates = useCallback(async () => {
     try {
@@ -658,6 +688,44 @@ function MainAppContent() {
                 <span className="sm:hidden">Tambah</span>
               </button>
             )}
+
+            {isDesktopApp && (
+              <div className="hidden sm:flex items-center gap-1.5 border-l border-slate-200 pl-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    window.electronPlatform
+                      ?.toggleFullscreen?.()
+                      .then((next) => setIsDesktopFullscreen(Boolean(next)))
+                      .catch(() => {});
+                  }}
+                  aria-label={
+                    isDesktopFullscreen
+                      ? 'Keluar dari mode layar penuh'
+                      : 'Masuk ke mode layar penuh'
+                  }
+                  title="Layar Penuh (F11)"
+                  className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 transition-colors hover:bg-slate-50 hover:text-teal-700"
+                >
+                  {isDesktopFullscreen ? (
+                    <Minimize2 className="h-4 w-4" />
+                  ) : (
+                    <Maximize2 className="h-4 w-4" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void window.electronPlatform?.quitApp?.();
+                  }}
+                  aria-label="Tutup aplikasi desktop"
+                  title="Keluar Aplikasi (Alt+F4)"
+                  className="flex h-10 w-10 items-center justify-center rounded-xl border border-red-200 bg-white text-red-600 transition-colors hover:bg-red-50"
+                >
+                  <Power className="h-4 w-4" />
+                </button>
+              </div>
+            )}
           </div>
         </header>
 
@@ -733,6 +801,23 @@ function MainAppContent() {
             </>
           )}
         </main>
+
+        {/* Official Footer */}
+        <footer className="border-t border-slate-200/80 bg-white/85 px-4 py-3.5 sm:px-6 lg:px-8">
+          <div className="mx-auto flex w-full max-w-6xl flex-col items-center justify-between gap-1.5 text-center text-xs text-slate-500 sm:flex-row sm:text-left">
+            <p>
+              &copy; 2026{' '}
+              <span className="font-semibold text-slate-700">
+                SI-SERTIF UPNVJ
+              </span>{' '}
+              &middot; Universitas Pembangunan Nasional &ldquo;Veteran&rdquo;
+              Jakarta. Hak Cipta Dilindungi Undang-Undang.
+            </p>
+            <span className="font-mono text-xs font-semibold text-teal-700 tabular-nums whitespace-nowrap">
+              Versi {localBuildInfo.version}
+            </span>
+          </div>
+        </footer>
       </div>
 
       {/* Detail + Edit Modals */}
